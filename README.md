@@ -42,11 +42,24 @@ helps; tok/s):
 (`NCCL_P2P_LEVEL=NVL`) on a box whose two cards have an NVLink bridge; without a bridge use the P2P-off rows.
 Raw numbers: `results/speed_*.json`.
 
+**Context (256K):** the default launch serves `--max-model-len 262144` at `--gpu-memory-utilization 0.94`, BF16 KV cache.
+
+| KV setting (TP2, MTP=1) | KV pool | Fits | Speed vs default |
+|---|---|---|---|
+| BF16 KV, util 0.90 | 310,583 tokens | one 256K request (1.2x) | about the same |
+| **BF16 KV, util 0.94 (default)** | **386,103 tokens** | **one 256K request (1.47x)** | baseline |
+| FP8 KV (`--kv-cache-dtype fp8`), util 0.90 | 501,350 tokens | about one 490K request | 4-9% slower |
+
+Checked on the default launch: a 150K-token request while 4 other streams ran, two 180K requests at once, and one 250K
+request. Every prompt recalled 3 of 3 planted needles, with no out-of-memory errors or restarts. FP8 KV works on
+Ampere with no patch (100K-token needle test 3/3 in 13 s); it is not the default because it is slower. The speed tables above were measured with the
+earlier 131K / util 0.90 launch.
+
 The MTP head ships with Qwen4; its experts are INT4 here too. Speculative decoding does not change the output
 distribution; the quality checks above passed again with MTP=1 on (with and without P2P).
 
 **Memory:** 12.0 GiB of weights per GPU. CUDA graphs take 1.7 GiB (2.6 GiB with MTP). The rest of the
-`--gpu-memory-utilization 0.90` budget goes to KV cache and activations. Server start to ready is about 3 minutes
+`--gpu-memory-utilization 0.94` budget goes to KV cache and activations (peak 22.4 of 24 GiB per card under load). Server start to ready is about 3 minutes
 (30 s weight load, the rest is compile/warm-up/graph capture).
 
 ## Why the usual INT4 recipe does not fit
@@ -80,7 +93,7 @@ GPU-resident weights are about 24 GiB in total (12.0 GiB per card on TP2), which
 
 ```bash
 hf download Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE --local-dir ~/models/Qwen4-35B-A3B-W4A16-FP8PLE
-./launch/launch_tp2.sh            # :8017, 131K context, vision on, MTP=1
+./launch/launch_tp2.sh            # :8017, 256K context, vision on, MTP=1
 docker logs -f qwen4-w4a16        # ready at "OpenAI server is ready to accept requests"
 python3 bench/bench_qwen4.py http://127.0.0.1:8017/v1 qwen4-35b-a3b-w4a16 results.json
 ```
@@ -90,7 +103,7 @@ python3 bench/bench_qwen4.py http://127.0.0.1:8017/v1 qwen4-35b-a3b-w4a16 result
 ```
 --trust-remote-code --tensor-parallel-size 2 --disable-custom-all-reduce
 --engram-config.disk_offload true
---max-model-len 131072 --gpu-memory-utilization 0.90
+--max-model-len 262144 --gpu-memory-utilization 0.94
 --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4
 --speculative-config '{"method":"mtp","num_speculative_tokens":1,"index_share_for_mtp_iteration":true}'
 ```
@@ -141,8 +154,8 @@ Experts are the only weights changed. Mean relative RMSE of the INT4 experts vs 
 - `P2P=1` was measured only with an NVLink bridge. PCIe-only P2P was not tested (`NCCL_P2P_LEVEL=NVL` keeps NCCL off
   PCIe P2P anyway).
 - Speed numbers come from 3-4 prompts at temperature 0; expect some spread on other workloads, especially with MTP.
-- The longest prompt measured was 9.1K tokens; the 131K max-model-len setting starts fine but long-context quality
-  and speed were not tested.
+- Long context was checked with needle-in-a-haystack recall (3 needles per prompt) up to one 250K-token request, not
+  with a full long-context benchmark. The speed tables above use prompts up to 9.1K tokens.
 
 ## License
 

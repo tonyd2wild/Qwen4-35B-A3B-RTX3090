@@ -4,7 +4,7 @@
 #   needs each step (--engram-config.disk_offload), so host RAM stays small.
 #
 # usage: ./launch/launch_tp2.sh [extra vLLM flags]
-# env:   GPUS=0,1  PORT=8017  NAME=qwen4-w4a16  MAXLEN=131072  UTIL=0.90
+# env:   GPUS=0,1  PORT=8017  NAME=qwen4-w4a16  MAXLEN=262144  UTIL=0.94
 #        MTP=1 (draft tokens for the built-in MTP head; 0 = off. 1 was fastest on 2x 3090)
 #        MODEL_DIR=~/models/Qwen4-35B-A3B-W4A16-FP8PLE  IMAGE=vllm/vllm-openai:qwen4
 #        P2P=0|1 (1 = let NCCL use NVLink/P2P between the two cards)  RESTART=no  FORCE=1
@@ -41,7 +41,7 @@ docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart "$RE
   --trust-remote-code \
   --tensor-parallel-size 2 --disable-custom-all-reduce \
   --engram-config.disk_offload true \
-  --max-model-len "${MAXLEN:-131072}" --gpu-memory-utilization "${UTIL:-0.90}" \
+  --max-model-len "${MAXLEN:-262144}" --gpu-memory-utilization "${UTIL:-0.94}" \
   --limit-mm-per-prompt '{"image":4,"video":0}' \
   --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4 \
   ${SPEC[@]+"${SPEC[@]}"} "$@"
