@@ -1,0 +1,41 @@
+{
+ "id": "chatcmpl-7f5f3fe9",
+ "object": "chat.completion",
+ "created": 1796356196,
+ "model": "qwen4-35b-a3b-w4a16",
+ "choices": [
+  {
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "**Ball: $0.05** (bat = $1.05; $1.05 + $0.05 = $1.10, and the difference is $1.00).\n\n**\"strawberry\" has 3 r's** \u2014 s-t-**r**-a-w-b-e-**r**-**r**-y.",
+    "refusal": null,
+    "audio": null,
+    "function_call": null,
+    "reasoning": "The classic CRT problem: ball costs $0.05. Check: bat = 1.05, ball = 0.05, total 1.10, difference 1.00. Yes.\n\n\"strawberry\" letters: s-t-r-a-w-b-e-r-r-y \u2192 r's: position 3, position 8, position 9 \u2192 3 r's.\n\nAnswer briefly."
+   },
+   "logprobs": null,
+   "finish_reason": "stop",
+   "stop_reason": null,
+   "token_ids": null,
+   "routed_experts": null,
+   "weight_versions": null
+  }
+ ],
+ "service_tier": null,
+ "usage": {
+  "prompt_tokens": 73,
+  "total_tokens": 242,
+  "completion_tokens": 169,
+  "completion_tokens_details": {
+   "reasoning_tokens": 90
+  }
+ },
+ "metrics": null,
+ "system_fingerprint": "vllm-0.1.dev26393+gf247de72b-tp2-82856f32",
+ "prompt_logprobs": null,
+ "prompt_token_ids": null,
+ "prompt_text": null,
+ "kv_transfer_params": null,
+ "ec_transfer_params": null
+}

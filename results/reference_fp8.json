@@ -1,0 +1,46 @@
+{
+  "base": "http://FP8-REFERENCE:8000/v1",
+  "model": "qwen4-35b-a3b-fp8",
+  "time": "2026-12-03 22:34:50",
+  "chat": {
+    "ok": true,
+    "text": "The capital of Australia is Canberra, and 17 \u00d7 23 equals 391."
+  },
+  "image": {
+    "ok": true,
+    "text": "the image contains the following elements:\n\n- a **red circle** on the left side.\n- a **blue square** on the right side.\n- the **number 43**, written in black, pixelated-style font, positioned below the two shapes.\n\nall elements are set against a white background.",
+    "prompt_tokens": 238
+  },
+  "tool": {
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "call_12fb4e49eefc42739110b2ff",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ],
+    "content": "",
+    "finish_reason": "tool_calls"
+  },
+  "ppl": {
+    "prose": {
+      "tokens": 166,
+      "nll": 1.5215,
+      "ppl": 4.579
+    },
+    "code": {
+      "tokens": 193,
+      "nll": 0.2293,
+      "ppl": 1.258
+    },
+    "math": {
+      "tokens": 201,
+      "nll": 0.5058,
+      "ppl": 1.658
+    }
+  }
+}

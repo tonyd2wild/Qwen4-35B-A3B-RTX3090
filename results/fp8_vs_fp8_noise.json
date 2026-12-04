@@ -1,0 +1,59 @@
+{
+  "a": [
+    "http://FP8-REFERENCE:8000/v1",
+    "qwen4-35b-a3b-fp8"
+  ],
+  "b": [
+    "http://FP8-REFERENCE:8000/v1",
+    "qwen4-35b-a3b-fp8"
+  ],
+  "texts": {
+    "prose": {
+      "tokens": 166,
+      "nll_a": 1.5318,
+      "nll_b": 1.5318,
+      "mean_abs_dlogprob": 0.0,
+      "top1_agree": 1.0
+    },
+    "code": {
+      "tokens": 193,
+      "nll_a": 0.228,
+      "nll_b": 0.228,
+      "mean_abs_dlogprob": 0.0,
+      "top1_agree": 1.0
+    },
+    "math": {
+      "tokens": 201,
+      "nll_a": 0.5085,
+      "nll_b": 0.5085,
+      "mean_abs_dlogprob": 0.0,
+      "top1_agree": 1.0
+    },
+    "news": {
+      "tokens": 93,
+      "nll_a": 2.0292,
+      "nll_b": 2.0292,
+      "mean_abs_dlogprob": 0.0,
+      "top1_agree": 1.0
+    },
+    "json": {
+      "tokens": 168,
+      "nll_a": 0.8584,
+      "nll_b": 0.8584,
+      "mean_abs_dlogprob": 0.0,
+      "top1_agree": 1.0
+    },
+    "spanish": {
+      "tokens": 64,
+      "nll_a": 2.1949,
+      "nll_b": 2.1949,
+      "mean_abs_dlogprob": 0.0,
+      "top1_agree": 1.0
+    }
+  },
+  "overall": {
+    "tokens": 885,
+    "mean_abs_dlogprob": 0.0,
+    "top1_agree": 1.0
+  }
+}

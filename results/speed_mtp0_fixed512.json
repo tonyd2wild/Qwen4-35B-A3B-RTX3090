@@ -1,0 +1,56 @@
+{
+  "base": "http://127.0.0.1:8017/v1",
+  "model": "qwen4-35b-a3b-w4a16",
+  "time": "2026-12-03 22:46:26",
+  "speed": {
+    "single": {
+      "runs": [
+        {
+          "ttft": 0.058,
+          "tokens": 512,
+          "decode_tps": 113.97,
+          "wall": 4.54,
+          "prompt_tokens": 65
+        },
+        {
+          "ttft": 0.041,
+          "tokens": 512,
+          "decode_tps": 113.71,
+          "wall": 4.53,
+          "prompt_tokens": 56
+        },
+        {
+          "ttft": 0.036,
+          "tokens": 512,
+          "decode_tps": 112.99,
+          "wall": 4.56,
+          "prompt_tokens": 53
+        }
+      ],
+      "decode_tps_mean": 113.56,
+      "ttft_median": 0.041
+    },
+    "conc4": {
+      "requests": 4,
+      "tokens": 2048,
+      "wall": 6.2,
+      "aggregate_tps": 330.09,
+      "per_stream_decode_tps_mean": 83.95,
+      "ttft_median": 0.158
+    },
+    "ttft_~2k": {
+      "ttft": 0.613,
+      "tokens": 32,
+      "decode_tps": 111.73,
+      "wall": 0.89,
+      "prompt_tokens": 2305
+    },
+    "ttft_~9k": {
+      "ttft": 2.321,
+      "tokens": 32,
+      "decode_tps": 111.73,
+      "wall": 2.6,
+      "prompt_tokens": 9084
+    }
+  }
+}
