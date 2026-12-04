@@ -8,7 +8,7 @@ Ampere cards with vLLM tensor parallel 2, using the checkpoint
 
 This repo has the scripts that built that checkpoint, the launch script, and the bench/quality checks.
 
-## Results (2x RTX 3090, TP2, NCCL P2P off)
+## Results (2x RTX 3090, TP2)
 
 **Quality gate** (temperature 0, thinking off; `bench/bench_qwen4.py`, `bench/compare_logprobs.py`):
 
@@ -27,20 +27,23 @@ not a BF16 baseline; part of the difference is the engine (vLLM vs SGLang). The 
 (0.0 difference on a repeat run). Per-text numbers: `results/int4_vs_fp8.json`.
 
 **Speed** (`bench/bench_qwen4.py --speed-only`; every request starts with a random run id so the prefix cache never
-helps):
+helps; tok/s):
 
-| | MTP off | **MTP=1** (default in `launch_tp2.sh`) | MTP=3 |
-|---|---|---|---|
-| Decode, single stream, stop at EOS (3 prompts, 350-920 tokens) | 113.1 tok/s | **151.1 tok/s** | 147.2 tok/s |
-| Decode, 4 concurrent streams, per stream | 86.4 tok/s | **112.6 tok/s** | 95.8 tok/s |
-| Decode, 4 concurrent streams, total (uneven lengths, so wall time = longest) | 222 tok/s | 296 tok/s | 289 tok/s |
-| Decode, single stream, exactly 512 tokens (`ignore_eos`) | 113.6 tok/s | n/a | 152.6 tok/s |
-| Decode, 4 concurrent, exactly 512 tokens each, total | 330 tok/s | n/a | 308 tok/s |
-| TTFT: short prompt / 2.3K tokens / 9.1K tokens | 0.04 / 0.59 / 2.33 s | 0.05 / 0.64 / 2.46 s | 0.05 / 0.64 / 2.47 s |
-| MTP mean acceptance length (tokens per verify step) | n/a | 1.77-1.89 | 2.29-2.49 |
+| Config (TP2, 2x RTX 3090) | C1 decode, stop at EOS | C1 decode, 512 fixed | C4 per stream | C4 total, 4 x 512 | TTFT short / 2.3K / 9.1K tokens |
+|---|---|---|---|---|---|
+| P2P off, MTP off | 113.1 | 113.6 | 84-86 | 330 | 0.04 / 0.59 / 2.33 s |
+| P2P off, MTP=1 | 151.1 | n/a | 112.6 | n/a | 0.05 / 0.64 / 2.46 s |
+| P2P off, MTP=3 | 147.2 | 152.6 | 91-96 | 308 | 0.05 / 0.61 / 2.47 s |
+| NVLink P2P, MTP off | 118.6 | 118.3 | 98-99 | 388 | 0.04 / 0.30 / 1.15 s |
+| **NVLink P2P, MTP=1** | **172.5** | **173.8** | **135-141** | **495** | 0.05 / 0.29 / 1.16 s |
+
+"C1 decode, stop at EOS" is 3 prompts (350-1,024 tokens each) one at a time; "512 fixed" forces 512 tokens with
+`ignore_eos`. MTP mean acceptance length: 1.77-1.89 at MTP=1, 2.29-2.49 at MTP=3. "NVLink P2P" is `P2P=1`
+(`NCCL_P2P_LEVEL=NVL`) on a box whose two cards have an NVLink bridge; without a bridge use the P2P-off rows.
+Raw numbers: `results/speed_*.json`.
 
 The MTP head ships with Qwen4; its experts are INT4 here too. Speculative decoding does not change the output
-distribution; the quality checks above passed again with MTP=1 on.
+distribution; the quality checks above passed again with MTP=1 on (with and without P2P).
 
 **Memory:** 12.0 GiB of weights per GPU. CUDA graphs take 1.7 GiB (2.6 GiB with MTP). The rest of the
 `--gpu-memory-utilization 0.90` budget goes to KV cache and activations. Server start to ready is about 3 minutes
@@ -103,6 +106,7 @@ Thinking is on by default (`reasoning_effort: high`). Send `"reasoning_effort": 
 ```bash
 MTP=0 ./launch/launch_tp2.sh   # off
 MTP=3 ./launch/launch_tp2.sh   # Qwen's recipe setting
+P2P=1 ./launch/launch_tp2.sh   # NVLink bridge between the two cards: fastest setting measured (MTP=1 + P2P)
 ```
 
 ## Rebuild the checkpoint yourself
@@ -134,7 +138,8 @@ Experts are the only weights changed. Mean relative RMSE of the INT4 experts vs 
 - vLLM only. Loading this checkpoint with plain transformers was not tested.
 - The n-gram table is read from disk every step; on slow storage, prefill and decode will suffer.
 
-- NCCL P2P over NVLink (`P2P=1`) was not benchmarked for this model; all numbers are with P2P off.
+- `P2P=1` was measured only with an NVLink bridge. PCIe-only P2P was not tested (`NCCL_P2P_LEVEL=NVL` keeps NCCL off
+  PCIe P2P anyway).
 - Speed numbers come from 3-4 prompts at temperature 0; expect some spread on other workloads, especially with MTP.
 - The longest prompt measured was 9.1K tokens; the 131K max-model-len setting starts fine but long-context quality
   and speed were not tested.
