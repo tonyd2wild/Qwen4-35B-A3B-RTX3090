@@ -8,6 +8,8 @@
 #        MTP=1 (draft tokens for the built-in MTP head; 0 = off. 1 was fastest on 2x 3090)
 #        MODEL_DIR=~/models/Qwen4-35B-A3B-W4A16-FP8PLE  IMAGE=vllm/vllm-openai:qwen4
 #        P2P=0|1 (1 = let NCCL use NVLink/P2P between the two cards)  RESTART=no  FORCE=1
+#        KV=auto|fp8 (auto = BF16 KV cache, the default; fp8 = 1.6-1.8x the KV pool, 4-9% slower;
+#                     with MAXLEN=491520 it serves 491,520 tokens of context)
 set -eu
 NAME=${NAME:-qwen4-w4a16}
 PORT=${PORT:-8017}
@@ -15,6 +17,13 @@ GPUS=${GPUS:-0,1}
 IMAGE=${IMAGE:-vllm/vllm-openai:qwen4}
 MODEL_DIR=${MODEL_DIR:-$HOME/models/Qwen4-35B-A3B-W4A16-FP8PLE}
 RESTART=${RESTART:-no}
+
+KV_ARGS=()
+case "${KV:-auto}" in
+  auto) ;;
+  fp8) KV_ARGS=(--kv-cache-dtype fp8) ;;
+  *) echo "KV must be auto or fp8"; exit 1 ;;
+esac
 
 [ -f "$MODEL_DIR/model.safetensors.index.json" ] || { echo "no model in $MODEL_DIR (set MODEL_DIR=...)"; exit 1; }
 if [ "${FORCE:-0}" != 1 ]; then
@@ -44,5 +53,5 @@ docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart "$RE
   --max-model-len "${MAXLEN:-262144}" --gpu-memory-utilization "${UTIL:-0.94}" \
   --limit-mm-per-prompt '{"image":4,"video":0}' \
   --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4 \
-  ${SPEC[@]+"${SPEC[@]}"} "$@"
-echo "starting $NAME on :$PORT  (follow: docker logs -f $NAME; ready at 'OpenAI server is ready to accept requests')"
+  ${SPEC[@]+"${SPEC[@]}"} ${KV_ARGS[@]+"${KV_ARGS[@]}"} "$@"
+echo "starting $NAME on :$PORT, MTP=$MTP KV=${KV:-auto} P2P=${P2P:-0}  (follow: docker logs -f $NAME; ready at 'OpenAI server is ready to accept requests')"

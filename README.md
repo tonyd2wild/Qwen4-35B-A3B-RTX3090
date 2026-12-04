@@ -6,9 +6,112 @@ Run [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (image + tex
 Ampere cards with vLLM tensor parallel 2, using the checkpoint
 [Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE](https://huggingface.co/Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE).
 
-This repo has the scripts that built that checkpoint, the launch script, and the bench/quality checks.
+This repo has the scripts that built that checkpoint, a launcher for each tier below, a small vLLM patch for the
+DFlash2 drafter, and the bench/quality checks with their raw results.
 
-## Results (2x RTX 3090, TP2)
+Unofficial community recipe, not affiliated with Qwen / Alibaba, vLLM or RadixArk. Every number below was measured on
+our 2x RTX 3090 box (TP2, NVLink bridge between the two cards) unless the row says otherwise. Our own server runs
+tier 4 (DFlash2 + FP8 KV, 491,520 context); the repo's default launcher stays tier 1 (stock, no patch).
+
+## Pick a tier
+
+Same model, same image, same served name and port in every tier. They differ in three switches:
+- the draft model: Qwen's built-in MTP head, or RadixArk's DFlash2 drafter;
+- the KV cache dtype: BF16 or FP8;
+- whether NCCL uses the NVLink bridge.
+
+| # | Tier | Best for | Launch | 1 stream, prose / code (tok/s) | 4 streams, prose / code (total tok/s) | KV pool / max context | Cost |
+|---|---|---|---|---|---|---|---|
+| 1 | **Default: MTP=1** (stock, no patch) | chat, assistants, tool-calling agents, mixed work | `P2P=1 ./launch/launch_tp2.sh` | 163.8 / 187.1 | 499 / 572 | 386,103 / **262,144** | none, this is the baseline |
+| 2 | **DFlash2** (code speed) | coding agents, code generation | `P2P=1 ./launch/launch_tp2_dflash2.sh` | 152.2 / **329.4** | 418 / **855** | 343,826 / **262,144** | prose -5% (1 stream) and -18% (4 streams) in the same-settings A/B; a 2-file vLLM patch + a 0.75 GB drafter |
+| 3 | **Long context: MTP=1 + FP8 KV** | long documents, big repos, many long sessions at once | `P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2.sh` | 151.1 / 170.5 | 473 / 539 | **684,195** / **491,520** | 4-9% slower than tier 1 |
+| 4 | **DFlash2 + FP8 KV** (what we run) | coding agents on long contexts | `P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2_dflash2.sh` | 150.7 / **322.6** | 398 / **822** | 612,976 / **491,520** | vs tier 2: -1% / -2% at 1 stream, -5% / -4% at 4 streams |
+| 5 | **No NVLink bridge** (MTP=1) | two cards without a bridge | `./launch/launch_tp2.sh` | 151.1 (mixed prompts, see note) | 112.6 per stream (mixed prompts; total not measured) | same as tier 1 | -12% single stream and 2x the TTFT on a 9K prompt, vs the same bench with NVLink |
+
+Notes:
+- Tiers 1-4 speeds come from one client, [`bench/ab_spec.py`](bench/ab_spec.py).
+  - Thinking off, 512 tokens out, stops at EOS.
+  - Sampled with Qwen's non-thinking settings (temperature 0.7, top_p 0.8, top_k 20, presence penalty 1.5).
+  - "Prose" is a GPU-history essay; "code" is an LRU cache class with pytest tests.
+- Tiers 2-4 were measured at their launch settings: util 0.94, with a 262,144 (tier 2) or 491,520 (tiers 3-4) max context.
+- Tier 1's speeds are from util 0.90 / 131K. At util 0.94 / 262K it got about the same at 4 streams (496 / 569) with a 150K request in flight.
+- Tier 5 comes from the older [`bench/bench_qwen4.py`](bench/bench_qwen4.py) run: three mixed prompts, stopping at EOS. Compare it with the tier 5 table below, not with tiers 1-4.
+- "Max context" is the `--max-model-len` the launcher serves. Tiers 1-4 each passed a needle test near it (250K for 262,144, 420K for 491,520).
+- The KV pool is the total for all requests together, so a pool bigger than the max context also lets several long requests run at once.
+
+### Which tier should I run?
+
+- **Coding agents** (code generation, refactors, test writing): **tier 2, DFlash2.** It nearly doubles single-stream code speed: 329 tok/s sampled and 333 greedy, vs 187 / 192 on tier 1. At 4 streams it does 855 vs 572.
+- **Coding agents on long contexts** (big repos, long sessions): **tier 4, DFlash2 + FP8 KV.**
+  - Compared with tier 2 it costs only 1-2% at 1 stream and 4-5% at 4 streams.
+  - In exchange it serves 491,520 tokens of context (a 612,976-token pool).
+  - This is what we run on our own box.
+- **Chat, assistants, general agents** (prose, tool calls, images): **tier 1.** It is the fastest on prose, needs no patch, and serves 256K.
+- **Long documents** (one request over 256K, or several 100K+ requests at once): **tier 3, MTP=1 + FP8 KV.** It has the biggest pool (684,195 tokens), serves 491,520, and is 4-9% slower than tier 1.
+- **4 or more users at once:** pick by the workload.
+  - Prose-heavy: tier 1 (499 tok/s total at 4 streams vs 418 on DFlash2).
+  - Code-heavy: tier 2 (855 vs 572).
+  - If the users' contexts are long, the KV pool runs out before compute does; use FP8 KV (tier 3 or 4).
+  - More than 4 streams was not measured.
+- **No NVLink bridge:** tier 5 (the launcher default `P2P=0`). Keep MTP=1. DFlash2 without a bridge was not measured.
+- **Coding and chat on the same two cards:** one server runs one draft model, so pick by the bigger share of traffic.
+  - DFlash2 gives up only ~5% on single-stream prose, so a mostly-code mix loses little on its chat.
+  - All tiers serve the same model name on the same port, so clients don't change when you switch.
+
+### Context memory: BF16 or FP8 KV, for each draft model
+
+Both draft models run with either KV cache dtype. `KV=fp8` is one env flag on both launchers; leave it out for BF16 (the default).
+
+| Draft model + KV cache | Launch (add `P2P=1` with an NVLink bridge) | KV pool, util 0.90 | KV pool, util 0.94 (launcher default) | Max context (needle check) | 1 stream, prose / code | 4 streams, prose / code |
+|---|---|---|---|---|---|---|
+| MTP=1 + **BF16** (default) | `./launch/launch_tp2.sh` | 310,583 | 386,103 | 262,144 (250K: 3/3) | 163.8 / 187.1 (util 0.90) | 499 / 572 (util 0.90) |
+| MTP=1 + **FP8** | `KV=fp8 MAXLEN=491520 ./launch/launch_tp2.sh` | 501,350 | **684,195** | **491,520** (420K: 3/3) | 151.1 / 170.5 | 473 / 539 |
+| DFlash2 + **BF16** | `./launch/launch_tp2_dflash2.sh` | 244,344 | 343,826 | 262,144 (250K: 3/3) | 152.2 / 329.4 | 418 / 855 |
+| DFlash2 + **FP8** | `KV=fp8 MAXLEN=491520 ./launch/launch_tp2_dflash2.sh` | not measured | 612,976 | **491,520** (420K: 3/3) | 150.7 / 322.6 | 398 / 822 |
+
+- The util 0.94 rows' speeds were measured at those settings. The MTP=1 + BF16 speeds are from util 0.90 / 131K (see the notes above).
+- FP8 KV gives 1.6-1.8x the BF16 pool (1.61x at util 0.90, 1.77-1.78x at util 0.94). It is not 2x because only the attention KV shrinks; the Gated DeltaNet and n-gram state stay the same size.
+- With DFlash2, `KV=fp8` also sets `--block-size 2304` and keeps the drafter's own KV in BF16 (see [tier 4](#tier-4-dflash2--fp8-kv)).
+- The FP8 pools hold more than 491,520 tokens, but a longer `--max-model-len` was not tried. A `--max-model-len` bigger than the pool won't start: vLLM checks that one full-length request fits.
+- Pools and their log lines: [`results/kv_pools.md`](results/kv_pools.md).
+
+## Quick start
+
+```bash
+hf download Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE --local-dir ~/models/Qwen4-35B-A3B-W4A16-FP8PLE
+P2P=1 ./launch/launch_tp2.sh      # tier 1: :8017, 256K context, vision on, MTP=1. Drop P2P=1 without an NVLink bridge
+docker logs -f qwen4-w4a16        # ready at "OpenAI server is ready to accept requests" (~3 min)
+python3 bench/bench_qwen4.py http://127.0.0.1:8017/v1 qwen4-35b-a3b-w4a16 results.json
+```
+
+Switch tiers by stopping the server (`./launch/stop.sh`) and starting another launcher. Every launcher refuses to
+start on a busy GPU unless `FORCE=1`.
+
+| Env var | Default | What it does |
+|---|---|---|
+| `P2P` | `0` | `1` = NCCL over the NVLink bridge (`NCCL_P2P_LEVEL=NVL`); `0` = NCCL P2P off |
+| `KV` | `auto` | `auto` = BF16 KV cache; `fp8` = `--kv-cache-dtype fp8` |
+| `MTP` | `1` | draft tokens for the built-in MTP head; `0` = off (`launch_tp2.sh` only) |
+| `UTIL` / `MAXLEN` | `0.94` / `262144` | `--gpu-memory-utilization` / `--max-model-len` |
+| `GPUS` / `PORT` / `NAME` | `0,1` / `8017` / `qwen4-w4a16` | which cards, host port, container name |
+| `MODEL_DIR` | `~/models/Qwen4-35B-A3B-W4A16-FP8PLE` | checkpoint path |
+| `RESTART` / `FORCE` | `no` / unset | docker restart policy / skip the busy-GPU check |
+
+Thinking is on by default (`reasoning_effort: high`). Send `"reasoning_effort": "none"` for direct answers.
+
+## Tier 1: Default (MTP=1, NVLink P2P, BF16 KV, 256K)
+
+`launch/launch_tp2.sh` is a plain `docker run` on the stock image; the flags that matter:
+
+```
+--trust-remote-code --tensor-parallel-size 2 --disable-custom-all-reduce
+--engram-config.disk_offload true
+--max-model-len 262144 --gpu-memory-utilization 0.94
+--enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4
+--speculative-config '{"method":"mtp","num_speculative_tokens":1,"index_share_for_mtp_iteration":true}'
+```
+
+`P2P=1` adds `-e NCCL_P2P_LEVEL=NVL`; without it the launcher sets `NCCL_P2P_DISABLE=1 NCCL_CUMEM_ENABLE=0`.
 
 **Quality gate** (temperature 0, thinking off; `bench/bench_qwen4.py`, `bench/compare_logprobs.py`):
 
@@ -21,46 +124,253 @@ This repo has the scripts that built that checkpoint, the launch script, and the
 | Top-1 next-token agreement with the FP8 reference | 92.7% | n/a |
 | Mean absolute log-prob difference per token | 0.139 | n/a |
 
-The reference is [Qwen/Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) served by SGLang on a
-separate machine. It is itself a quantized build (BF16 does not fit the test hardware), so read it as a sanity bound,
-not a BF16 baseline; part of the difference is the engine (vLLM vs SGLang). The FP8 server agreed with itself exactly
-(0.0 difference on a repeat run). Per-text numbers: `results/int4_vs_fp8.json`.
+The reference is [Qwen/Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8), served by SGLang on a
+separate machine.
+- It is itself a quantized build (BF16 does not fit the test hardware). Read it as a sanity bound, not a BF16 baseline.
+- Part of the difference is the engine (vLLM vs SGLang).
+- The FP8 server agreed with itself exactly (0.0 difference on a repeat run).
 
-**Speed** (`bench/bench_qwen4.py --speed-only`; every request starts with a random run id so the prefix cache never
-helps; tok/s):
+Per-text numbers: `results/int4_vs_fp8.json`. The gate passed again with MTP=1 on, with and without P2P, and on the
+util 0.94 / 262K server ([`results/gate_mtp1_bf16kv_util094.json`](results/gate_mtp1_bf16kv_util094.json)).
+Speculative decoding does not change the output distribution.
 
-| Config (TP2, 2x RTX 3090) | C1 decode, stop at EOS | C1 decode, 512 fixed | C4 per stream | C4 total, 4 x 512 | TTFT short / 2.3K / 9.1K tokens |
-|---|---|---|---|---|---|
-| P2P off, MTP off | 113.1 | 113.6 | 84-86 | 330 | 0.04 / 0.59 / 2.33 s |
-| P2P off, MTP=1 | 151.1 | n/a | 112.6 | n/a | 0.05 / 0.64 / 2.46 s |
-| P2P off, MTP=3 | 147.2 | 152.6 | 91-96 | 308 | 0.05 / 0.61 / 2.47 s |
-| NVLink P2P, MTP off | 118.6 | 118.3 | 98-99 | 388 | 0.04 / 0.30 / 1.15 s |
-| **NVLink P2P, MTP=1** | **172.5** | **173.8** | **135-141** | **495** | 0.05 / 0.29 / 1.16 s |
+**Speed** (`bench/ab_spec.py`, util 0.90, 131K; [`results/ab_mtp1_bf16kv_util090.json`](results/ab_mtp1_bf16kv_util090.json)):
 
-"C1 decode, stop at EOS" is 3 prompts (350-1,024 tokens each) one at a time; "512 fixed" forces 512 tokens with
-`ignore_eos`. MTP mean acceptance length: 1.77-1.89 at MTP=1, 2.29-2.49 at MTP=3. "NVLink P2P" is `P2P=1`
-(`NCCL_P2P_LEVEL=NVL`) on a box whose two cards have an NVLink bridge; without a bridge use the P2P-off rows.
-Raw numbers: `results/speed_*.json`.
+| | Prose | Code |
+|---|---|---|
+| 1 stream, sampled (3 runs) | 163.8 tok/s (162.4 / 166.5 / 162.4) | 187.1 (185.4 / 184.3 / 191.7) |
+| 1 stream, greedy (2 runs) | 167.6 | 191.7 |
+| 4 streams, total | 499.0 (126-133 each) | 572.3 (146-151 each) |
+| MTP acceptance length (1 + accepted per step) | 1.66 | 1.89 |
+| TTFT, 41 / 2.3K / 9.1K-token prompt | 0.036 / 0.28 / 1.12 s | |
 
-**Context (256K):** the default launch serves `--max-model-len 262144` at `--gpu-memory-utilization 0.94`, BF16 KV cache.
-
-| KV setting (TP2, MTP=1) | KV pool | Fits | Speed vs default |
-|---|---|---|---|
-| BF16 KV, util 0.90 | 310,583 tokens | one 256K request (1.2x) | about the same |
-| **BF16 KV, util 0.94 (default)** | **386,103 tokens** | **one 256K request (1.47x)** | baseline |
-| FP8 KV (`--kv-cache-dtype fp8`), util 0.90 | 501,350 tokens | about one 490K request | 4-9% slower |
-
-Checked on the default launch: a 150K-token request while 4 other streams ran, two 180K requests at once, and one 250K
-request. Every prompt recalled 3 of 3 planted needles, with no out-of-memory errors or restarts. FP8 KV works on
-Ampere with no patch (100K-token needle test 3/3 in 13 s); it is not the default because it is slower. The speed tables above were measured with the
-earlier 131K / util 0.90 launch.
-
-The MTP head ships with Qwen4; its experts are INT4 here too. Speculative decoding does not change the output
-distribution; the quality checks above passed again with MTP=1 on (with and without P2P).
+**Context (256K).** The default launch serves `--max-model-len 262144` at `--gpu-memory-utilization 0.94` with a
+BF16 KV cache: a 386,103-token pool, 1.47x a full 256K request.
+- Checks on the default launch, every prompt 3 of 3 planted needles recalled:
+  - a 150K-token request while the 1- and 4-stream bench ran (21.4 s);
+  - two 180K requests at once with different haystacks (28.0 s and 50.9 s; the scheduler prefills them one after the other);
+  - one 250K request (249,755 tokens, 36.1 s).
+- No out-of-memory errors or restarts. Peak use was 22,422 of 24,576 MiB per card.
+- Raw results: `results/needle*_util094*.json`, `results/gpu_mem_mtp1_util094*.csv`.
 
 **Memory:** 12.0 GiB of weights per GPU. CUDA graphs take 1.7 GiB (2.6 GiB with MTP). The rest of the
-`--gpu-memory-utilization 0.94` budget goes to KV cache and activations (peak 22.4 of 24 GiB per card under load). Server start to ready is about 3 minutes
-(30 s weight load, the rest is compile/warm-up/graph capture).
+util 0.94 budget goes to KV cache and activations. Server start to ready is about 3 minutes: 30 s of weight
+load, then compile, warm-up and graph capture.
+
+## Tier 2: DFlash2 (code speed)
+
+[RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) is a 5-layer, 0.75 GB
+block drafter made for Qwen4-35B-A3B. It reads hidden states from five layers of the target and proposes 7 tokens per
+step; the target checks all 8 positions in one forward pass. On code, ~4.5 tokens land per step.
+
+```bash
+P2P=1 ./launch/launch_tp2_dflash2.sh       # first run: downloads the drafter, builds the patched files
+DRY_RUN=1 ./launch/launch_tp2_dflash2.sh   # print the docker command only
+```
+
+The launcher does three things before `docker run`:
+1. **Downloads the drafter** with `hf download RadixArk/Qwen4-35B-A3B-Dflash2` into `DRAFT_DIR`
+   (default `~/models/Qwen4-35B-A3B-Dflash2`). The drafter is not in this repo, and its card lists no license.
+   It is mounted at `/models/qwen4-dflash2` in the container: vLLM picks the DFlash speculator only when the drafter
+   path contains "dflash".
+2. **Builds the patched files** once, with [`patches/apply_dflash2_patch.sh`](patches/apply_dflash2_patch.sh):
+   - copies `models/qwen4_exp/nvidia/model.py` and `model_executor/models/config.py` out of the image;
+   - applies [`patches/qwen4_dflash2_taps.diff`](patches/qwen4_dflash2_taps.diff) with `patch --fuzz=0`;
+   - checks the sha256 of the stock and patched files against the tested image;
+   - byte-compiles the patched files with the image's Python.
+   The output goes to `patches/build/` (git-ignored).
+3. **Bind-mounts the two patched files read-only** over the stock ones. The image is unchanged, and stopping the
+   container leaves nothing behind. It also mounts `~/.cache/qwen4-dflash2` for the JIT/Triton caches, so restarts are faster.
+
+Everything else (model, flags, served name, port) is the same as tier 1, with this speculative config:
+`{"method":"dflash","model":"/models/qwen4-dflash2","num_speculative_tokens":7}`. Seven is fixed: the drafter's
+block size is 8 (1 + 7 drafts), and the drafter's conv kernel positions are taken mod the block size. Boot takes ~3.5 min.
+
+The launcher pins the image by digest (`vllm/vllm-openai@sha256:63a160da...`, the same image as tier 1) because the
+diff is for those exact files. On another image, the apply script stops if the diff does not apply cleanly.
+
+### What the patch does
+
+The `vllm/vllm-openai:qwen4` image already ships DFlash2: the drafter model (`qwen3_dflash2.py`), its speculator
+(`spec_decode/dflash2`) and the V2 model runner that tier 1 also uses. Two things on the **target** side blocked Qwen4:
+
+1. **Qwen4's vLLM model had no aux hidden-state taps.** A DFlash/EAGLE3-style drafter is fed hidden states from
+   chosen target layers. `Qwen4ExpModel` was not an `EagleModelMixin`, so `set_aux_hidden_state_layers` failed at load,
+   and its forward never returned taps. The patch:
+   - makes `Qwen4ExpModel` an `EagleModelMixin` and adds `SupportsEagle3` to the text-only wrapper (the vision-language wrapper already has it);
+   - captures a tap in the decoder layer's forward and returns `(hidden_states, taps)` when taps are requested.
+   - **Where the tap is:** the drafter's `target_layer_ids` are 19/23/27/31/35. vLLM asks for layer id + 1, so the taps
+     are at **layers 20/24/28/32/36** (the log line: `Using Eagle3 auxiliary layers from config: (20, 24, 28, 32, 36)`).
+   - **Which tensor:** at each of those layers it is `block_input`, the attention input after the hyper-connection mix
+     and the per-stream GemmaRMSNorm, from `GatedResidual.mix` / `combine_and_mix`, shape `[tokens, 2048]`, cloned.
+     It is the same tensor that SGLang's Qwen 4 support ([PR #55182](https://github.com/sgl-project/sglang/pull/55182))
+     captures, in `_prepare_attn_stage` via `attn_boundary.prepare`. We used that PR as the reference for the definition.
+     The measured acceptance length on code (4.5) agrees with it.
+   - `QWEN4_DFLASH_TAP=streams_mean` (env) switches to the mean of the raw multi-stream state, kept only as an A/B
+     fallback. It was not needed.
+2. **The Qwen4 config hook only allowed `mtp` / `ngram` / `ngram_gpu`.** Anything else fails with
+   `NotImplementedError: Qwen4Exp speculative decoding supports only its native MTP checkpoint...`. The patch adds
+   `"dflash"` to that list (one line in `model_executor/models/config.py`).
+
+The drafter loads as-is: its SpecForge weight names map 1:1. It is causal with a 2,048-token sliding window, keeps
+its own BF16 draft KV, and shares the target's embeddings and LM head. No kernel port was needed on sm_86: Qwen4's
+sparse attention, Gated DeltaNet, n-gram table, FlashAttention and Triton kernels all ran the 8-token verify as shipped.
+Changed lines carry a `# [t2w-dflash-taps]` marker.
+
+### Results
+
+The first two columns are a same-settings A/B (util 0.90, 131K). The third is the launcher default (util 0.94, 262K).
+Raw: [`results/ab_mtp1_bf16kv_util090.json`](results/ab_mtp1_bf16kv_util090.json),
+[`results/ab_dflash2_k7_bf16kv_util090.json`](results/ab_dflash2_k7_bf16kv_util090.json),
+[`results/ab_dflash2_k7_bf16kv_util094.json`](results/ab_dflash2_k7_bf16kv_util094.json).
+
+| | MTP=1 (tier 1), util 0.90 | **DFlash2 k=7**, util 0.90 | Change (A/B) | **DFlash2 k=7, util 0.94, 262K (tier 2)** |
+|---|---|---|---|---|
+| 1 stream, prose, sampled | **163.8** tok/s | 155.9 | -5% | 152.2 |
+| 1 stream, code, sampled | 187.1 | **330.2** (342.8 / 325.6 / 322.2) | **+76%** | **329.4** (343.0 / 312.0 / 333.1) |
+| 1 stream, prose, greedy | **167.6** | 162.6 | -3% | 168.6 |
+| 1 stream, code, greedy | 191.7 | **353.0** | **+84%** | **333.4** |
+| 4 streams, prose, total | **499** | 410 | -18% | 418 |
+| 4 streams, code, total | 572 | **886** (228-248 each) | **+55%** | **855** (220-240 each) |
+| Acceptance length, prose / code (1 + accepted per step) | 1.66 / 1.89 (of 2) | 2.11 / 4.48 (of 8) | | 2.04 / 4.40 (of 8) |
+| TTFT 2.3K / 9.1K-token prompt | 0.28 / 1.12 s | 0.29 / 1.12-1.13 s | same | 0.28 / 1.10-1.11 s |
+| KV pool | 310,583 | 244,344 | -21% (drafter weights, draft KV, graphs) | 343,826 (1.31x a 262K request) |
+
+**Long context on tier 2** (util 0.94, 262K), 3 of 3 needles each time:
+- one 250K request (250,717 tokens) in 34.0 s;
+- a 150K request alongside a 4-stream run, in 21.5 s.
+
+Files: `results/needle250k_dflash2_k7_bf16kv_util094.json`, `results/needle150k_dflash2_k7_bf16kv_util094_with_c4.json`.
+
+- **Why code wins and prose loses.** The target always verifies 8 positions per step.
+  - On code, half the drafted tokens are accepted (accept rate 0.50, ~4.5 tokens per step), so each step does far more than MTP's ~1.9.
+  - On prose only 16% are accepted (~2.1 tokens per step, about what MTP=1 gets), so the bigger verify costs more than it saves, most of all at 4 streams.
+  - Our code AL of ~4.5 is in line with the 4.5-4.9 RadixArk reports on HumanEval/MBPP.
+- **Quality.** Chat, image and tool-call gate: pass, at util 0.90 and at util 0.94 ([`results/gate_dflash2_k7_bf16kv_util090.json`](results/gate_dflash2_k7_bf16kv_util090.json), [`results/gate_dflash2_k7_bf16kv_util094.json`](results/gate_dflash2_k7_bf16kv_util094.json), [`results/gate_dflash2_k7_bf16kv_util094_restart.json`](results/gate_dflash2_k7_bf16kv_util094_restart.json)).
+  - Per-token log-probs on the 6 fixed texts, against a saved MTP=1 reference ([`results/nll_ref_mtp1_bf16kv.json`](results/nll_ref_mtp1_bf16kv.json), mean NLL 0.9852):
+
+    | Server | Mean NLL | Top-1 agreement | Mean abs log-prob diff |
+    |---|---|---|---|
+    | DFlash2 k=7 | 0.9745 | 97.2% | 0.064 |
+    | DFlash2 k=7 + FP8 KV (tier 4) | 0.9783 | 97.3% | 0.064 |
+    | MTP=1 + FP8 KV | 0.9804 | 97.1% | 0.065 |
+    | MTP=1, a fresh restart of the reference config | 0.9851 | 96.6% | 0.062 |
+
+    A fresh restart of the reference server agrees with the reference no better than the other two do, so these differences are run-to-run noise, not the patch or FP8 KV.
+- **Images.** The drafter is text-only. vLLM logs that it gets text-only draft inputs, so image prompts are answered by the target and drafted from text. The image check passed.
+
+### How it was tested
+
+- The util 0.90 A/B came from a test container that applied the same edits at container start, with an anchor-checked
+  Python patcher, on the same image, flags and drafter.
+- The diff in `patches/` was generated from that patcher's output. Applying it to the stock files gives byte-identical
+  files: the sha256 values the apply script checks.
+- The util 0.94 numbers (tiers 2 and 4) came from the bind-mount launch that `launch/launch_tp2_dflash2.sh` does:
+  - the stock image pinned by digest;
+  - the same two patched files, mounted read-only;
+  - the same vLLM flags.
+- Our own server runs that launch with `--restart unless-stopped`, as tier 4.
+- The repo script adds only the drafter download, the patch build and the env knobs; the script itself was not
+  booted from this repo.
+- Not tested: DFlash2 with thinking on (acceptance may differ), without NVLink, block sizes other than 8, and more
+  than 4 streams.
+
+## Tier 3: Long context (MTP=1 + FP8 KV)
+
+```bash
+P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2.sh
+```
+
+`KV=fp8` adds `--kv-cache-dtype fp8`. It works on Ampere with no patch: vLLM picks `QWEN4_EXP_QSA_TRITON [kv_cache=fp8]`
+for the sparse-attention layers.
+
+| MTP=1, util 0.94 | BF16 KV (tier 1) | **FP8 KV, MAXLEN 491,520 (tier 3)** |
+|---|---|---|
+| KV pool | 386,103 | **684,195** (1.77x; 1.39x a 491,520 request) |
+| Max context served | 262,144 | **491,520** |
+| Needle, 3 planted codes | 250K: 3/3 in 36.1 s | **420K (420,297 tokens): 3/3 in 63.2 s** |
+| 1 stream, prose / code | 163.8 / 187.1 (util 0.90) | 151.1 / 170.5 |
+| 4 streams, prose / code | 499 / 572 (util 0.90) | 473 / 539 |
+| Acceptance length, prose / code | 1.66 / 1.89 | 1.69 / 1.88 |
+| TTFT 9.1K-token prompt | 1.12 s | 1.17-1.48 s |
+
+- **Speed:** 4-9% below BF16 KV. In the same-settings A/B at util 0.90 it was 149.7 / 172.4 tok/s at 1 stream and 476 / 551 at 4 streams.
+  The cost is the FP8 dequant in the Triton attention.
+- **Quality:** NLL 0.9804 vs the 0.9852 reference, in the noise band of the tier 2 table ([`results/nll_mtp1_fp8kv_util090.json`](results/nll_mtp1_fp8kv_util090.json)). A 100K needle at util 0.90 also recalled 3 of 3.
+- Raw: [`results/ab_mtp1_fp8kv_util094_491k.json`](results/ab_mtp1_fp8kv_util094_491k.json), [`results/needle420k_mtp1_fp8kv_util094.json`](results/needle420k_mtp1_fp8kv_util094.json), [`results/ab_mtp1_fp8kv_util090.json`](results/ab_mtp1_fp8kv_util090.json).
+- It is not the default because it is slower and 256K covers most work. Use it when one request needs more than 256K,
+  or when several long requests have to share the pool.
+
+## Tier 4: DFlash2 + FP8 KV
+
+```bash
+P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2_dflash2.sh
+```
+
+This is the tier our own server runs: DFlash2's code speed with nearly twice the context of tier 2. With DFlash2,
+`KV=fp8` sets three things:
+- `--kv-cache-dtype fp8` for the target model;
+- `"kv_cache_dtype":"bfloat16"` in the speculative config, so the drafter's own KV stays BF16 (as RadixArk's card
+  specifies);
+- `--block-size 2304` (see the gotcha below).
+
+| DFlash2 k=7, util 0.94 | BF16 KV, 262K (tier 2) | **FP8 KV, 491,520 (tier 4)** | Change |
+|---|---|---|---|
+| KV pool | 343,826 | **612,976** (1.78x; 1.25x a 491,520 request) | |
+| Max context served | 262,144 | **491,520** | |
+| Needle, 3 planted codes | 250K: 3/3 in 34.0 s | **420K (419,111 tokens): 3/3 in 57.5 s** | |
+| 1 stream, prose / code, sampled | 152.2 / 329.4 | 150.7 / **322.6** | -1% / -2% |
+| 1 stream, prose / code, greedy (2 runs) | 168.6 / 333.4 | 165.8 / **350.4** (312.6 / 388.2) | -2% / +5%, wide spread |
+| 4 streams, prose / code | 418 / 855 | 398 / **822** | -5% / -4% |
+| Acceptance length, prose / code | 2.04 / 4.40 | 2.10 / 4.48 | same |
+| TTFT 2.3K / 9.1K-token prompt | 0.28 / 1.10-1.11 s | 0.36 / 1.04-1.05 s | |
+
+- **Quality:** NLL 0.9783 with 97.3% top-1 agreement against the 0.9852 reference, in the noise band ([`results/nll_dflash2_k7_fp8kv_util094.json`](results/nll_dflash2_k7_fp8kv_util094.json)).
+  The chat / image / tool gate passed on the BF16 KV servers above (result files) and passes on our running tier 4 server.
+- Raw: [`results/ab_dflash2_k7_fp8kv_util094_491k.json`](results/ab_dflash2_k7_fp8kv_util094_491k.json), [`results/needle420k_dflash2_k7_fp8kv_util094.json`](results/needle420k_dflash2_k7_fp8kv_util094.json).
+
+**Gotcha on sm_86: DFlash2 + FP8 KV needs `--block-size 2304`.** Without it, init fails with
+`AssertionError: QSA ring capacity 12 must divide the attention block size 2240`.
+- Qwen4's sparse attention (QSA) keeps a ring of `round_up(compress_ratio 4 + k, 4)` slots: 12 for DFlash2's k=7, 8 for MTP's k=1.
+- The attention block size must be a multiple of the ring. FP8 halves the KV page, and vLLM's hybrid page alignment then
+  picks a 2,240-token block for DFlash2, which 12 does not divide.
+- `--block-size 2304` (12 x 192, also a multiple of 64, and at least 2,240) fixes it. vLLM keeps a larger user block size
+  and pads the Gated DeltaNet state page to match.
+- BF16 KV (1,152-token blocks = 12 x 96) and MTP=1 + FP8 (2,112-token blocks, ring 8) are not affected.
+- The launcher adds the flag automatically when `KV=fp8`.
+
+## Tier 5: No NVLink bridge, and the MTP sweep
+
+Without a bridge, run the launcher default (`P2P=0`, which sets `NCCL_P2P_DISABLE=1 NCCL_CUMEM_ENABLE=0`). PCIe-only P2P
+was not tested, and `NCCL_P2P_LEVEL=NVL` keeps NCCL off PCIe P2P anyway.
+
+This matrix used the first bench (`bench/bench_qwen4.py --speed-only`) at util 0.90 / 131K, before the prose/code
+client existed. Every request started with a random run id; tok/s:
+
+| Config (TP2, 2x RTX 3090) | 1 stream, stop at EOS | 1 stream, 512 fixed | 4 streams, per stream | 4 streams, total, 4 x 512 | TTFT short / 2.3K / 9.1K tokens |
+|---|---|---|---|---|---|
+| P2P off, MTP off | 113.1 | 113.6 | 84-86 | 330 | 0.04 / 0.59 / 2.33 s |
+| **P2P off, MTP=1 (tier 5)** | **151.1** | n/a | **112.6** | n/a | 0.05 / 0.64 / 2.46 s |
+| P2P off, MTP=3 | 147.2 | 152.6 | 91-96 | 308 | 0.05 / 0.61 / 2.47 s |
+| NVLink P2P, MTP off | 118.6 | 118.3 | 98-99 | 388 | 0.04 / 0.30 / 1.15 s |
+| **NVLink P2P, MTP=1 (tier 1)** | **172.5** | **173.8** | **135-141** | **495** | 0.05 / 0.29 / 1.16 s |
+
+- "1 stream, stop at EOS" is 3 prompts (350-1,024 tokens each) one at a time. "512 fixed" forces 512 tokens with `ignore_eos`.
+- "NVLink P2P" is `P2P=1` (`NCCL_P2P_LEVEL=NVL`) on a box whose two cards have an NVLink bridge.
+- Raw numbers: `results/speed_*.json`.
+
+**What the bridge buys:**
+- At MTP=1, P2P lifts single-stream decode by 14% (151.1 to 172.5) and per-stream decode at 4 streams by ~20-25%.
+- It halves the TTFT on 2.3K and 9.1K prompts (2.46 to 1.16 s).
+- Tensor parallel runs an all-reduce between the two cards in every layer; over NVLink those are cheaper than over PCIe through the host.
+
+**Why MTP=1 and not 3 (Qwen's recipe value) or off:**
+- **MTP=1** accepts its one draft 77-89% of the time (acceptance length 1.77-1.89 of 2). That is +34% single stream over MTP off with P2P off, and +45% with P2P.
+- **MTP=3** proposes 3 drafts but only ~1.3-1.5 of them land (acceptance length 2.29-2.49 of 4). Drafts 2 and 3 cost
+  verify work they rarely pay back: MTP=3 is slower than MTP=1 at 1 stream (147.2 vs 151.1) and at 4 streams (91-96 vs
+  112.6 per stream).
+- With 4 x 512 fixed tokens, MTP=3 (308 total) is even below MTP off (330).
+- Set it with `MTP=0|1|3 ./launch/launch_tp2.sh`. The MTP head is in the checkpoint; no extra download.
 
 ## Why the usual INT4 recipe does not fit
 
@@ -88,39 +398,7 @@ GPU-resident weights are about 24 GiB in total (12.0 GiB per card on TP2), which
   Upstream Qwen4 support (vllm-project/vllm#71659) was not merged at the time of writing.
 - ~46 GB of local NVMe for the checkpoint (the FP8 table is read from it at runtime; keep it on fast storage)
 - Host RAM: the box this was tested on has 31 GB total; no table is held in RAM
-
-## Quick start
-
-```bash
-hf download Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE --local-dir ~/models/Qwen4-35B-A3B-W4A16-FP8PLE
-./launch/launch_tp2.sh            # :8017, 256K context, vision on, MTP=1
-docker logs -f qwen4-w4a16        # ready at "OpenAI server is ready to accept requests"
-python3 bench/bench_qwen4.py http://127.0.0.1:8017/v1 qwen4-35b-a3b-w4a16 results.json
-```
-
-`launch/launch_tp2.sh` is a plain `docker run`; the flags that matter:
-
-```
---trust-remote-code --tensor-parallel-size 2 --disable-custom-all-reduce
---engram-config.disk_offload true
---max-model-len 262144 --gpu-memory-utilization 0.94
---enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4
---speculative-config '{"method":"mtp","num_speculative_tokens":1,"index_share_for_mtp_iteration":true}'
-```
-
-Thinking is on by default (`reasoning_effort: high`). Send `"reasoning_effort": "none"` for direct answers.
-
-## MTP (speculative decoding with the built-in head)
-
-`MTP=1` (the default) drafts one token per step with Qwen4's MTP layer; `MTP=3` follows Qwen's recipe;
-`MTP=0` turns it off. On 2x 3090, one draft token was the best setting for both single-stream and
-4-concurrent decode (table above). The MTP layer needs no extra download: it is in the checkpoint.
-
-```bash
-MTP=0 ./launch/launch_tp2.sh   # off
-MTP=3 ./launch/launch_tp2.sh   # Qwen's recipe setting
-P2P=1 ./launch/launch_tp2.sh   # NVLink bridge between the two cards: fastest setting measured (MTP=1 + P2P)
-```
+- Tiers 2 and 4 also need `patch` on the host and the `hf` CLI (or download the drafter yourself into `DRAFT_DIR`); ~0.75 GB for the drafter
 
 ## Rebuild the checkpoint yourself
 
@@ -143,28 +421,65 @@ Method: data-free round-to-nearest INT4 with a per-group MSE search over 11 clip
 stored in BF16; compressed-tensors `pack-quantized` layout, one tensor set per expert. No calibration data.
 Experts are the only weights changed. Mean relative RMSE of the INT4 experts vs BF16: 0.090 (range 0.088-0.099 over 123 expert tensors; see `quant_log.jsonl` in the checkpoint).
 
+## Reproduce the numbers
+
+```bash
+python3 bench/bench_qwen4.py http://127.0.0.1:8017/v1 qwen4-35b-a3b-w4a16 out.json            # gate + first speed bench
+python3 bench/ab_spec.py     http://127.0.0.1:8017    qwen4-35b-a3b-w4a16 "label" out.json    # tier tables (prose/code, AL)
+python3 bench/needle.py      http://127.0.0.1:8017    qwen4-35b-a3b-w4a16 250000 out.json     # needle recall at a length
+python3 bench/nll_ref.py compare http://127.0.0.1:8017/v1 qwen4-35b-a3b-w4a16 results/nll_ref_mtp1_bf16kv.json out.json
+```
+
+| Result file | What |
+|---|---|
+| `ab_mtp1_bf16kv_util090.json`, `ab_dflash2_k7_bf16kv_util090.json`, `ab_mtp1_fp8kv_util090.json` | same-settings A/B at util 0.90 / 131K: MTP=1, DFlash2, MTP=1 + FP8 KV (prose, code, sampled, greedy, 1 and 4 streams, AL, TTFT) |
+| `ab_dflash2_k7_bf16kv_util094.json` | tier 2 at its launch settings (util 0.94, 262K) |
+| `ab_mtp1_fp8kv_util094_491k.json`, `ab_dflash2_k7_fp8kv_util094_491k.json` | tiers 3 and 4 at their launch settings (util 0.94, 491,520) |
+| `ab_mtp1_bf16kv_util094_during_150k.json` | tier 1 at util 0.94 / 262K while a 150K request ran. One prose run (30.3 tok/s) overlapped the 150K prefill |
+| `gate_*.json`, `int4_3090_quality*.json`, `int4_thinking_check.json` | chat / image / tool / PPL gate (`gate_dflash2_k7_bf16kv_util094_restart.json` = after a fresh restart of the bind-mount launch) |
+| `nll_*.json`, `nll_ref_mtp1_bf16kv.json`, `int4_vs_fp8.json`, `reference_fp8.json`, `fp8_vs_fp8_noise.json` | per-token log-prob comparisons |
+| `needle*.json` | long-context recall (3 planted codes per prompt) |
+| `gpu_mem_mtp1_util094*.csv`, `gpu_mem_util094_run2_*.csv` | per-card memory (nvidia-smi, 1 s) during the util 0.94 runs. The three `run2` logs overlap in time and cover the DFlash2 BF16, DFlash2 FP8 and MTP=1 FP8 servers; the peak across all of them was 22,622 of 24,576 MiB |
+| `speed_*.json` | the P2P x MTP matrix (tier 5) |
+| `kv_pools.md` | KV pool per server, with the vLLM log lines |
+
 ## Limits
 
-- **Data-free quantization.** No GPTQ/AWQ calibration. Quality checks are in the results table; a calibrated
+- **Data-free quantization.** No GPTQ/AWQ calibration. Quality checks are in the tier 1 section; a calibrated
   build may do better.
 - Only tested with the image above on RTX 3090s. Other GPUs/versions untested.
 - vLLM only. Loading this checkpoint with plain transformers was not tested.
 - The n-gram table is read from disk every step; on slow storage, prefill and decode will suffer.
+- Speed numbers come from a few prompts at a time (thinking off); expect some spread on other workloads, especially with speculative decoding.
+- Long context was checked with needle-in-a-haystack recall (3 needles per prompt, up to 420K tokens), not with a full long-context benchmark. A `--max-model-len` above 491,520 was not tried.
+- The DFlash2 patch is for one image digest. It is a local patch, not upstream vLLM.
 
-- `P2P=1` was measured only with an NVLink bridge. PCIe-only P2P was not tested (`NCCL_P2P_LEVEL=NVL` keeps NCCL off
-  PCIe P2P anyway).
-- Speed numbers come from 3-4 prompts at temperature 0; expect some spread on other workloads, especially with MTP.
-- Long context was checked with needle-in-a-haystack recall (3 needles per prompt) up to one 250K-token request, not
-  with a full long-context benchmark. The speed tables above use prompts up to 9.1K tokens.
+## Repo layout
+
+```
+launch/launch_tp2.sh           tiers 1, 3, 5: stock image, MTP head (MTP=0|1|3), KV=auto|fp8, P2P=0|1
+launch/launch_tp2_dflash2.sh   tiers 2, 4: + RadixArk DFlash2 drafter (downloaded) + the two patched vLLM files (bind-mounted)
+launch/stop.sh                 stop and remove the container
+patches/qwen4_dflash2_taps.diff     unified diff against the image's vLLM files (Apache-2.0, as vLLM)
+patches/apply_dflash2_patch.sh      copy the stock files out of the image, apply the diff, check sha256 -> patches/build/
+quant/                         checkpoint builder (quantize_w4a16.py) and the gate/up layout check
+bench/bench_qwen4.py           quality gate + first speed bench
+bench/ab_spec.py               prose/code speed client behind the tier tables (reads AL from /metrics)
+bench/needle.py, nll_ref.py, compare_logprobs.py, texts.py   long-context recall, log-prob checks, fixed texts
+results/                       raw results for every number in this README
+```
 
 ## License
 
-The scripts in this repo are MIT ([LICENSE](LICENSE)). The model weights are a derivative of
-[Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) by the Qwen team (Alibaba), Apache-2.0; see the
-Hugging Face model card for the change notice.
+- The scripts in this repo are MIT ([LICENSE](LICENSE)).
+- `patches/qwen4_dflash2_taps.diff` modifies two vLLM source files. vLLM is Apache-2.0 (Copyright contributors to the vLLM project), and the diff is offered under the same license. No vLLM files are copied into this repo; the apply script takes them from the image you pull.
+- The model weights are a derivative of [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) by the Qwen team (Alibaba), Apache-2.0; see the Hugging Face model card for the change notice.
+- The DFlash2 drafter is RadixArk's. Its card lists no license, so this repo only downloads it from Hugging Face and never redistributes it.
 
 ## Credits
 
 - Qwen team for Qwen4-35B-A3B and the FP8 release whose n-gram table is reused here.
-- vLLM project for the Qwen4 implementation and the Engram disk-offload path.
+- vLLM project for the Qwen4 implementation, the Engram disk-offload path, and the DFlash2 drafter and speculator code in the `qwen4` image.
+- [RadixArk](https://huggingface.co/RadixArk) for the DFlash2 drafter, [`RadixArk/Qwen4-35B-A3B-Dflash2`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2).
+- SGLang for Qwen 4 support in [PR #55182](https://github.com/sgl-project/sglang/pull/55182), whose aux hidden-state capture is where our vLLM tap location comes from.
 - Neural Magic / Red Hat for the compressed-tensors format.

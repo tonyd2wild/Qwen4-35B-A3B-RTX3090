@@ -1,0 +1,103 @@
+{
+ "label": "vLLM DFlash2 k7 (P2P, BF16 KV, tap=mix)",
+ "root": "http://127.0.0.1:8018",
+ "time": "2026-12-03 23:42:03",
+ "prose_c1": {
+  "decode_tok_s": 155.94,
+  "runs": [
+   147.8,
+   163.6,
+   156.4
+  ],
+  "tokens": [
+   512,
+   512,
+   512
+  ],
+  "al": 2.108,
+  "accept_rate": 0.158
+ },
+ "code_c1": {
+  "decode_tok_s": 330.17,
+  "runs": [
+   342.8,
+   325.6,
+   322.2
+  ],
+  "tokens": [
+   512,
+   512,
+   512
+  ],
+  "al": 4.478,
+  "accept_rate": 0.497
+ },
+ "prose_c1_greedy": {
+  "decode_tok_s": 162.59,
+  "runs": [
+   168.2,
+   157.0
+  ],
+  "tokens": [
+   512,
+   512
+  ],
+  "al": 2.16,
+  "accept_rate": 0.166
+ },
+ "code_c1_greedy": {
+  "decode_tok_s": 352.98,
+  "runs": [
+   360.6,
+   345.4
+  ],
+  "tokens": [
+   512,
+   512
+  ],
+  "al": 4.638,
+  "accept_rate": 0.52
+ },
+ "prose_c4": {
+  "aggregate_tok_s": 409.5,
+  "tokens": 2048,
+  "per_stream": [
+   104.5,
+   109.8,
+   104.0,
+   109.3
+  ],
+  "al": 2.057,
+  "accept_rate": 0.151
+ },
+ "code_c4": {
+  "aggregate_tok_s": 886.1,
+  "tokens": 2048,
+  "per_stream": [
+   236.8,
+   246.0,
+   228.1,
+   248.1
+  ],
+  "al": 4.595,
+  "accept_rate": 0.514
+ },
+ "ttft_short": {
+  "prompt_tokens": 41,
+  "ttft_s": 0.038
+ },
+ "ttft_2k": {
+  "prompt_tokens": 2301,
+  "ttft_s": 0.29
+ },
+ "ttft_9k": [
+  {
+   "prompt_tokens": 9083,
+   "ttft_s": 1.122
+  },
+  {
+   "prompt_tokens": 9081,
+   "ttft_s": 1.133
+  }
+ ]
+}

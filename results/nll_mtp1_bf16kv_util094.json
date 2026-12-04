@@ -1,0 +1,8 @@
+{
+ "url": "http://127.0.0.1:8017/v1",
+ "tokens": 885,
+ "mean_nll": 0.9851,
+ "top1_agree": 0.9661,
+ "mean_abs_dlogprob": 0.0624,
+ "ref_mean_nll": 0.9852
+}

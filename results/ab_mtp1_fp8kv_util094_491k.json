@@ -1,0 +1,103 @@
+{
+ "label": "MTP=1 + FP8 KV util0.94 491K",
+ "root": "http://127.0.0.1:8018",
+ "time": "2026-12-04 00:13:28",
+ "prose_c1": {
+  "decode_tok_s": 151.05,
+  "runs": [
+   146.5,
+   151.7,
+   154.9
+  ],
+  "tokens": [
+   512,
+   512,
+   512
+  ],
+  "al": 1.685,
+  "accept_rate": 0.685
+ },
+ "code_c1": {
+  "decode_tok_s": 170.46,
+  "runs": [
+   168.4,
+   171.3,
+   171.7
+  ],
+  "tokens": [
+   512,
+   512,
+   512
+  ],
+  "al": 1.875,
+  "accept_rate": 0.875
+ },
+ "prose_c1_greedy": {
+  "decode_tok_s": 157.73,
+  "runs": [
+   156.6,
+   158.9
+  ],
+  "tokens": [
+   512,
+   512
+  ],
+  "al": 1.737,
+  "accept_rate": 0.737
+ },
+ "code_c1_greedy": {
+  "decode_tok_s": 178.79,
+  "runs": [
+   178.3,
+   179.3
+  ],
+  "tokens": [
+   512,
+   512
+  ],
+  "al": 1.914,
+  "accept_rate": 0.914
+ },
+ "prose_c4": {
+  "aggregate_tok_s": 472.5,
+  "tokens": 2048,
+  "per_stream": [
+   123.6,
+   119.9,
+   120.8,
+   123.6
+  ],
+  "al": 1.657,
+  "accept_rate": 0.657
+ },
+ "code_c4": {
+  "aggregate_tok_s": 539.2,
+  "tokens": 2048,
+  "per_stream": [
+   136.2,
+   144.7,
+   141.5,
+   139.2
+  ],
+  "al": 1.894,
+  "accept_rate": 0.894
+ },
+ "ttft_short": {
+  "prompt_tokens": 41,
+  "ttft_s": 0.053
+ },
+ "ttft_2k": {
+  "prompt_tokens": 2301,
+  "ttft_s": 0.331
+ },
+ "ttft_9k": [
+  {
+   "prompt_tokens": 9081,
+   "ttft_s": 1.482
+  },
+  {
+   "prompt_tokens": 9082,
+   "ttft_s": 1.167
+  }
+ ]
+}
