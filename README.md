@@ -473,13 +473,20 @@ results/                       raw results for every number in this README
 
 - The scripts in this repo are MIT ([LICENSE](LICENSE)).
 - `patches/qwen4_dflash2_taps.diff` modifies two vLLM source files. vLLM is Apache-2.0 (Copyright contributors to the vLLM project), and the diff is offered under the same license. No vLLM files are copied into this repo; the apply script takes them from the image you pull.
-- The model weights are a derivative of [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) by the Qwen team (Alibaba), Apache-2.0; see the Hugging Face model card for the change notice.
+- The model weights are a derivative of [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) by the Qwen team (Alibaba Cloud), Apache-2.0; see the Hugging Face model card for the change notice.
 - The DFlash2 drafter is RadixArk's. Its card lists no license, so this repo only downloads it from Hugging Face and never redistributes it.
 
 ## Credits
 
-- Qwen team for Qwen4-35B-A3B and the FP8 release whose n-gram table is reused here.
-- vLLM project for the Qwen4 implementation, the Engram disk-offload path, and the DFlash2 drafter and speculator code in the `qwen4` image.
-- [RadixArk](https://huggingface.co/RadixArk) for the DFlash2 drafter, [`RadixArk/Qwen4-35B-A3B-Dflash2`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2).
-- SGLang for Qwen 4 support in [PR #55182](https://github.com/sgl-project/sglang/pull/55182), whose aux hidden-state capture is where our vLLM tap location comes from.
-- Neural Magic / Red Hat for the compressed-tensors format.
+Thank you to everyone whose work this builds on:
+
+- **Qwen team (Alibaba Cloud)**: [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), the model we quantized, and [Qwen/Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8), whose FP8 n-gram table we reuse byte-for-byte and which is our quality reference. Apache-2.0; the checkpoint is a derivative (see [License](#license)).
+- **vLLM project** ([vllm-project/vllm](https://github.com/vllm-project/vllm)): the `vllm/vllm-openai:qwen4` image we serve with, its Qwen4 implementation, the Engram disk-offload path, and the DFlash2 drafter and speculator code. Our DFlash2 diff patches two of its files. Apache-2.0.
+- **Thien Tran** for the vLLM Qwen 4 recipe ([recipes.vllm.ai](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B), [PR #71737](https://github.com/vllm-project/vllm/pull/71737)), whose MTP speculative config our launchers start from.
+- **[RadixArk](https://huggingface.co/RadixArk)** for the DFlash2 drafter [`RadixArk/Qwen4-35B-A3B-Dflash2`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) used in tiers 2 and 4, and the acceptance lengths we compare against. Its card lists no license, so we download it and never redistribute it.
+- **DFlash** by Jian Chen, Yesheng Liang and Zhijian Liu ([paper](https://arxiv.org/abs/2602.06036), [z-lab/dflash](https://github.com/z-lab/dflash)) and **DFlash 2** by Inco AI ([blog](https://inco.ai/blog/dflash2/)): the block-drafting method the drafter is built on.
+- **SGLang** ([sgl-project/sglang](https://github.com/sgl-project/sglang)): Qwen 4 day-0 support in [PR #55182](https://github.com/sgl-project/sglang/pull/55182) by Qiaolin Yu and co-authors, our reference for which tensor the DFlash2 taps capture. SGLang also served the FP8 reference in the quality comparison.
+- **compressed-tensors** by Red Hat AI and the vLLM project ([vllm-project/compressed-tensors](https://github.com/vllm-project/compressed-tensors)): the checkpoint format. Our quantizer writes its `pack-quantized` layout and checks it against the library's packer.
+- **Marlin** by Elias Frantar, Roberto L. Castro, Jiale Chen, Torsten Hoefler and Dan Alistarh ([IST-DASLab/marlin](https://github.com/IST-DASLab/marlin), [paper](https://arxiv.org/abs/2408.11743)): the INT4 kernel design behind vLLM's `MarlinExperts`, which runs our INT4 experts on the 3090s.
+- **NVIDIA NCCL** ([NVIDIA/nccl](https://github.com/NVIDIA/nccl)): the tensor-parallel all-reduce between the two cards, over the NVLink bridge with `P2P=1`.
+- **Greg Kamradt** for the needle-in-a-haystack test ([gkamradt/needle-in-a-haystack](https://github.com/gkamradt/needle-in-a-haystack)). `bench/needle.py` is our own take on the idea.
