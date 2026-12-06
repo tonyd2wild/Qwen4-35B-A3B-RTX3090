@@ -58,3 +58,24 @@ GPU memory at util 0.94 (MTP=1, BF16 KV):
 Notes:
 - FP8 KV gives 1.61x the BF16 pool at util 0.90 (same 6.87 GiB) and 1.77-1.78x at util 0.94, not 2x. Only the attention KV shrinks; the Gated DeltaNet and n-gram (PLE) state does not.
 - At util 0.90, the DFlash2 drafter takes about 21% of the BF16 pool (244,344 vs 310,583 tokens). That covers its weights, its own BF16 draft KV and its CUDA graphs.
+
+## 2026-12-05 update (custom all-reduce, `--max-num-batched-tokens 4096`, `--max-num-seqs 16`)
+
+Two servers on the same 4-card box, same image and patched files. Both use DFlash2 k=7, FP8 KV (`--block-size 2304`, BF16 draft KV), util 0.94 and max-model-len 262,144. Unlike the rows above, these also use `--max-num-seqs 16`, custom all-reduce and a 4,096-token batch budget, so their pools are not comparable one-to-one with the rows above.
+
+| Server | KV pool (tokens) | Max concurrency at 262,144 |
+|---|---|---|
+| GPU 0+1 (NV3), live | 739,213 | 2.82x |
+| GPU 2+3 (NV4) | 735,957 | 2.81x |
+
+```
+# GPU 0+1
+(Worker pid=213) INFO 12-06 00:59:52 [cuda_communicator.py:380] Using ['CUSTOM', 'PYNCCL'] all-reduce backends (in dispatch order) for group 'tp:0' ...
+(Worker_TP0 pid=213) INFO 12-06 01:00:48 [gpu_worker.py:862] Available KV cache memory: 7.61 GiB
+(EngineCore pid=114) INFO 12-06 01:01:01 [kv_cache_utils.py:1218] GPU KV cache size: 739,213 tokens, Maximum concurrency for 262,144 tokens per request: 2.82x
+
+# GPU 2+3
+(Worker pid=213) INFO 12-06 00:31:49 [cuda_communicator.py:380] Using ['CUSTOM', 'PYNCCL'] all-reduce backends (in dispatch order) for group 'tp:0' ...
+(Worker_TP0 pid=213) INFO 12-06 00:32:24 [gpu_worker.py:862] Available KV cache memory: 7.6 GiB
+(EngineCore pid=114) INFO 12-06 00:32:37 [kv_cache_utils.py:1218] GPU KV cache size: 735,957 tokens, Maximum concurrency for 262,144 tokens per request: 2.81x
+```

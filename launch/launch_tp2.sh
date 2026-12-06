@@ -8,6 +8,9 @@
 #        MTP=1 (draft tokens for the built-in MTP head; 0 = off. 1 was fastest on 2x 3090)
 #        MODEL_DIR=~/models/Qwen4-35B-A3B-W4A16-FP8PLE  IMAGE=vllm/vllm-openai:qwen4
 #        P2P=0|1 (1 = let NCCL use NVLink/P2P between the two cards)  RESTART=no  FORCE=1
+#        DISABLE_CAR=1|0 (1 = --disable-custom-all-reduce, the default here: the MTP tiers were measured that way.
+#                    With P2P=1, DISABLE_CAR=0 turns vLLM's custom all-reduce on; it sped up DFlash2 (README,
+#                    2026-12-05 update) but MTP has not been benchmarked with it yet. P2P=0 always keeps it off)
 #        KV=auto|fp8 (auto = BF16 KV cache, the default; fp8 = 1.6-1.8x the KV pool, 4-9% slower;
 #                     with MAXLEN=491520 it serves 491,520 tokens of context)
 set -eu
@@ -40,7 +43,13 @@ if [ "$MTP" != 0 ]; then
   SPEC=(--speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$MTP,\"index_share_for_mtp_iteration\":true}")
 fi
 
-if [ "${P2P:-0}" = 1 ]; then NCCL_ENV="-e NCCL_P2P_LEVEL=NVL"; else NCCL_ENV="-e NCCL_P2P_DISABLE=1 -e NCCL_CUMEM_ENABLE=0"; fi
+CAR_ARGS=(--disable-custom-all-reduce)
+if [ "${P2P:-0}" = 1 ]; then
+  NCCL_ENV="-e NCCL_P2P_LEVEL=NVL"
+  [ "${DISABLE_CAR:-1}" = 0 ] && CAR_ARGS=()
+else
+  NCCL_ENV="-e NCCL_P2P_DISABLE=1 -e NCCL_CUMEM_ENABLE=0"
+fi
 
 # shellcheck disable=SC2086
 docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart "$RESTART" -p "$PORT":8000 \
@@ -48,7 +57,7 @@ docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart "$RE
   -v "$MODEL_DIR":/models/model:ro "$IMAGE" /models/model \
   --served-model-name qwen4-35b-a3b-w4a16 \
   --trust-remote-code \
-  --tensor-parallel-size 2 --disable-custom-all-reduce \
+  --tensor-parallel-size 2 ${CAR_ARGS[@]+"${CAR_ARGS[@]}"} \
   --engram-config.disk_offload true \
   --max-model-len "${MAXLEN:-262144}" --gpu-memory-utilization "${UTIL:-0.94}" \
   --limit-mm-per-prompt '{"image":4,"video":0}' \

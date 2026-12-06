@@ -11,6 +11,9 @@
 #        KV=auto|fp8 (auto = BF16 KV cache, the default; fp8 = 1.8x the KV pool for 491,520 context,
 #                     1-2% slower at 1 stream, 4-5% at 4 streams; use with MAXLEN=491520)
 #        P2P=0|1 (1 = let NCCL use NVLink/P2P between the two cards; all DFlash2 numbers used P2P=1)
+#        DISABLE_CAR=0|1 (with P2P=1, vLLM's custom all-reduce is on unless DISABLE_CAR=1; P2P=0 always turns it off)
+#        MAX_BATCHED=4096 (--max-num-batched-tokens; without it vLLM caps a step at 2048 tokens when drafting)
+#        K=7 (draft tokens per step; 5 was speed-tested only: faster prose, slower code, quality not checked)
 #        MODEL_DIR=~/models/Qwen4-35B-A3B-W4A16-FP8PLE  DRAFT_DIR=~/models/Qwen4-35B-A3B-Dflash2
 #        CACHE_DIR=~/.cache/qwen4-dflash2 (JIT/Triton caches, so restarts are faster)
 #        IMAGE=vllm/vllm-openai@sha256:63a160da... (the digest the patch was made for)
@@ -27,8 +30,9 @@ DRAFT_REPO=RadixArk/Qwen4-35B-A3B-Dflash2
 CACHE_DIR=${CACHE_DIR:-$HOME/.cache/qwen4-dflash2}
 BUILD=$ROOT/patches/build
 RESTART=${RESTART:-no}
-# 7 draft tokens = the drafter's block size of 8 (1 anchor + 7). Other values were not tested.
-K=7
+# 7 draft tokens = the drafter's block size of 8 (1 anchor + 7). K=5 was speed-tested (README, 2026-12-05 update).
+K=${K:-7}
+MAX_BATCHED=${MAX_BATCHED:-4096}
 
 [ -f "$MODEL_DIR/model.safetensors.index.json" ] || { echo "no model in $MODEL_DIR (set MODEL_DIR=...)"; exit 1; }
 
@@ -61,7 +65,16 @@ case "${KV:-auto}" in
     DRAFT_KV=',"kv_cache_dtype":"bfloat16"' ;;
   *) echo "KV must be auto or fp8"; exit 1 ;;
 esac
-if [ "${P2P:-0}" = 1 ]; then NCCL_ENV="-e NCCL_P2P_LEVEL=NVL"; else NCCL_ENV="-e NCCL_P2P_DISABLE=1 -e NCCL_CUMEM_ENABLE=0"; fi
+# Custom all-reduce: vLLM's own TP all-reduce kernel. On this image it runs on the 3090 (sm_86) over the NVLink
+# bridge (log: "Using ['CUSTOM', 'PYNCCL'] all-reduce backends"), faster than NCCL alone. Without a bridge, keep it off.
+CAR_ARGS=()
+if [ "${P2P:-0}" = 1 ]; then
+  NCCL_ENV="-e NCCL_P2P_LEVEL=NVL"
+  [ "${DISABLE_CAR:-0}" = 1 ] && CAR_ARGS=(--disable-custom-all-reduce)
+else
+  NCCL_ENV="-e NCCL_P2P_DISABLE=1 -e NCCL_CUMEM_ENABLE=0"
+  CAR_ARGS=(--disable-custom-all-reduce)
+fi
 
 # The drafter must be mounted at a path containing "dflash": vLLM picks the DFlash speculator by name.
 CMD=(docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart "$RESTART" -p "$PORT":8000
@@ -75,9 +88,10 @@ CMD=(docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart
   "$IMAGE" /models/model
   --served-model-name qwen4-35b-a3b-w4a16
   --trust-remote-code
-  --tensor-parallel-size 2 --disable-custom-all-reduce
+  --tensor-parallel-size 2 ${CAR_ARGS[@]+"${CAR_ARGS[@]}"}
   --engram-config.disk_offload true
   --max-model-len "${MAXLEN:-262144}" --gpu-memory-utilization "${UTIL:-0.94}"
+  --max-num-batched-tokens "$MAX_BATCHED"
   --limit-mm-per-prompt '{"image":4,"video":0}'
   --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4
   --speculative-config "{\"method\":\"dflash\",\"model\":\"/models/qwen4-dflash2\",\"num_speculative_tokens\":$K$DRAFT_KV}"
@@ -94,4 +108,4 @@ fi
 mkdir -p "$CACHE_DIR/dotcache" "$CACHE_DIR/triton"
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 "${CMD[@]}"
-echo "starting $NAME on :$PORT, DFlash2 k=$K KV=${KV:-auto} P2P=${P2P:-0}  (follow: docker logs -f $NAME; ready at 'OpenAI server is ready to accept requests', ~3.5 min)"
+echo "starting $NAME on :$PORT, DFlash2 k=$K KV=${KV:-auto} P2P=${P2P:-0} custom-all-reduce=$([ ${#CAR_ARGS[@]} = 0 ] && echo on || echo off) batch=$MAX_BATCHED  (follow: docker logs -f $NAME; ready at 'OpenAI server is ready to accept requests', ~3.5 min)"

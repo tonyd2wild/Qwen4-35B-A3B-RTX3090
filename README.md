@@ -11,7 +11,8 @@ DFlash2 drafter, and the bench/quality checks with their raw results.
 
 Unofficial community recipe, not affiliated with Qwen / Alibaba, vLLM or RadixArk. Every number below was measured on
 our 2x RTX 3090 box (TP2, NVLink bridge between the two cards) unless the row says otherwise. Our own server runs
-tier 4 (DFlash2 + FP8 KV, 491,520 context); the repo's default launcher stays tier 1 (stock, no patch).
+DFlash2 + FP8 KV at 262,144 context with the [2026-12-05 tuning](#2026-12-05-update-custom-all-reduce-and-a-4096-token-batch-budget) (custom all-reduce, 4096-token batch
+budget); the repo's default launcher stays tier 1 (stock, no patch).
 
 ## Pick a tier
 
@@ -25,7 +26,7 @@ Same model, same image, same served name and port in every tier. They differ in 
 | 1 | **Default: MTP=1** (stock, no patch) | chat, assistants, tool-calling agents, mixed work | `P2P=1 ./launch/launch_tp2.sh` | 163.8 / 187.1 | 499 / 572 | 386,103 / **262,144** | none, this is the baseline |
 | 2 | **DFlash2** (code speed) | coding agents, code generation | `P2P=1 ./launch/launch_tp2_dflash2.sh` | 152.2 / **329.4** | 418 / **855** | 343,826 / **262,144** | prose -5% (1 stream) and -18% (4 streams) in the same-settings A/B; a 2-file vLLM patch + a 0.75 GB drafter |
 | 3 | **Long context: MTP=1 + FP8 KV** | long documents, big repos, many long sessions at once | `P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2.sh` | 151.1 / 170.5 | 473 / 539 | **684,195** / **491,520** | 4-9% slower than tier 1 |
-| 4 | **DFlash2 + FP8 KV** (what we run) | coding agents on long contexts | `P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2_dflash2.sh` | 150.7 / **322.6** | 398 / **822** | 612,976 / **491,520** | vs tier 2: -1% / -2% at 1 stream, -5% / -4% at 4 streams |
+| 4 | **DFlash2 + FP8 KV** | coding agents on long contexts | `P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2_dflash2.sh` | 150.7 / **322.6** | 398 / **822** | 612,976 / **491,520** | vs tier 2: -1% / -2% at 1 stream, -5% / -4% at 4 streams |
 | 5 | **No NVLink bridge** (MTP=1) | two cards without a bridge | `./launch/launch_tp2.sh` | 151.1 (mixed prompts, see note) | 112.6 per stream (mixed prompts; total not measured) | same as tier 1 | -12% single stream and 2x the TTFT on a 9K prompt, vs the same bench with NVLink |
 
 Notes:
@@ -38,6 +39,7 @@ Notes:
 - Tier 5 comes from the older [`bench/bench_qwen4.py`](bench/bench_qwen4.py) run: three mixed prompts, stopping at EOS. Compare it with the tier 5 table below, not with tiers 1-4.
 - "Max context" is the `--max-model-len` the launcher serves. Tiers 1-4 each passed a needle test near it (250K for 262,144, 420K for 491,520).
 - The KV pool is the total for all requests together, so a pool bigger than the max context also lets several long requests run at once.
+- **Tiers 1-4 were measured before the [2026-12-05 update](#2026-12-05-update-custom-all-reduce-and-a-4096-token-batch-budget)**, with `--disable-custom-all-reduce` and vLLM's 2,048-token step cap. With `P2P=1` the DFlash2 launcher (tiers 2 and 4) now runs custom all-reduce and a 4,096-token budget: +11% / +15% total tok/s at 4 streams (prose / code) in a same-box A/B (FP8 KV, 262K), single stream about the same. The MTP launcher (tiers 1, 3, 5) is unchanged until MTP is re-measured.
 
 ### Which tier should I run?
 
@@ -45,7 +47,7 @@ Notes:
 - **Coding agents on long contexts** (big repos, long sessions): **tier 4, DFlash2 + FP8 KV.**
   - Compared with tier 2 it costs only 1-2% at 1 stream and 4-5% at 4 streams.
   - In exchange it serves 491,520 tokens of context (a 612,976-token pool).
-  - This is what we run on our own box.
+  - Our box runs DFlash2 + FP8 KV at 262,144 context (a ~736K-token pool with `--max-num-seqs 16`), see the 2026-12-05 update.
 - **Chat, assistants, general agents** (prose, tool calls, images): **tier 1.** It is the fastest on prose, needs no patch, and serves 256K.
 - **Long documents** (one request over 256K, or several 100K+ requests at once): **tier 3, MTP=1 + FP8 KV.** It has the biggest pool (684,195 tokens), serves 491,520, and is 4-9% slower than tier 1.
 - **4 or more users at once:** pick by the workload.
@@ -74,6 +76,78 @@ Both draft models run with either KV cache dtype. `KV=fp8` is one env flag on bo
 - With DFlash2, `KV=fp8` also sets `--block-size 2304` and keeps the drafter's own KV in BF16 (see [tier 4](#tier-4-dflash2--fp8-kv)).
 - The FP8 pools hold more than 491,520 tokens, but a longer `--max-model-len` was not tried. A `--max-model-len` bigger than the pool won't start: vLLM checks that one full-length request fits.
 - Pools and their log lines: [`results/kv_pools.md`](results/kv_pools.md).
+
+## 2026-12-05 update: custom all-reduce and a 4096-token batch budget
+
+Two flag changes in the DFlash2 launcher. No new code, same image (`sha256:63a160da...`). Both are on by default with `P2P=1`:
+
+1. **Custom all-reduce on.** The launchers used to pass `--disable-custom-all-reduce`, so the tensor-parallel all-reduce
+   went through NCCL only. On this image vLLM's own custom all-reduce runs on the 3090s (sm_86) over the NVLink bridge;
+   the server log shows `Using ['CUSTOM', 'PYNCCL'] all-reduce backends (in dispatch order) for group 'tp:0'`.
+   - `launch_tp2_dflash2.sh` now leaves it on with `P2P=1` (`DISABLE_CAR=1` turns it off) and always off with `P2P=0`.
+   - `launch_tp2.sh` (the MTP tiers) keeps it off by default until MTP is re-measured. To try it: `P2P=1 DISABLE_CAR=0`.
+2. **`--max-num-batched-tokens 4096`** (`MAX_BATCHED`). With speculative decoding on and no value set, vLLM caps a
+   scheduler step at 2,048 tokens and logs a performance warning.
+
+**Same-box A/B**, one change at a time, on our second pair of 3090s (GPU 2+3). Everything else fixed: DFlash2 k=7,
+FP8 KV, 262,144 context, util 0.94, `--max-num-seqs 16`, NVLink P2P, 240 W per card, the same client as the tier
+tables (`bench/ab_spec.py`, 512 tokens out).
+
+| GPU 2+3 | Before: NCCL only, 2,048 | + custom all-reduce | **+ 4,096 budget (new default)** | Change |
+|---|---|---|---|---|
+| 4 streams, prose, total tok/s | 396.1 | 426.2 | **438.3** | **+11%** |
+| 4 streams, code, total tok/s | 811.5 | 876.8 | **935.9** | **+15%** |
+| TTFT, 2.3K / 9.1K-token prompt | 0.28 / 1.02 s | 0.28 / 1.02 s | **0.26 / 0.96 s** | -5% / -6% |
+| 1 stream, prose, sampled / greedy | 159.0 / 160.3 | 164.1 / 171.8 | 161.1 / 168.2 | within run spread |
+| 1 stream, code, sampled / greedy | 339.2 / 344.0 | 322.4 / 382.8 | 346.0 / 381.3 | within run spread |
+| Acceptance length, prose / code | 2.11 / 4.53 | 2.12 / 4.13 | 2.11 / 4.51 | same |
+
+- Single-stream runs spread widely (code, sampled: 317-353 tok/s before, 328-370 after), so read single stream as about
+  the same. The 4-stream totals and the 9.1K-prompt TTFT are the gains.
+- Raw: [`ab_..._ncclonly_batch2048_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_ncclonly_batch2048_gpu23.json),
+  [`ab_..._customar_batch2048_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch2048_gpu23.json),
+  [`ab_..._customar_batch4096_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu23.json).
+
+**Both pairs with the new defaults** (`P2P=1 KV=fp8 ./launch/launch_tp2_dflash2.sh --max-num-seqs 16`; GPU 0+1 is our live server):
+
+| DFlash2 k=7, FP8 KV, 262K, tuned | GPU 0+1 (live) | GPU 2+3 |
+|---|---|---|
+| 1 stream, prose, sampled / greedy | 166.3 / 174.3 | 161.1 / 168.2 |
+| 1 stream, code, sampled / greedy | 349.1 / **374.8** (best run 402.0) | 346.0 / **381.3** |
+| 4 streams, prose / code, total | 409.9 / 795.5 | 438.3 / **935.9** |
+| TTFT 2.3K / 9.1K-token prompt | 0.27 / 0.94 s | 0.26 / 0.96 s |
+| KV pool | 739,213 (2.82x a 262K request) | 735,957 (2.81x) |
+| NLL vs the 0.9852 reference / top-1 agreement / mean abs log-prob diff | 0.9807 / 96.8% / 0.067 | 0.9823 / 96.5% / 0.074 |
+
+- `--max-num-seqs 16` is what our servers run. The launcher leaves vLLM's default, and the value changes the KV pool,
+  so pass it to reproduce these numbers.
+- The two pairs have different bridges (`nvidia-smi topo -m`: NV3 between GPU 0 and 1, NV4 between GPU 2 and 3). We have
+  not isolated why GPU 2+3 is faster at 4 streams. GPU 0+1 has no saved before-run, so its gain is not in the A/B above.
+- Quality: the NLL stays in the earlier band (0.9745-0.9851, see tier 2). The per-token differences are a little larger
+  than before (mean abs log-prob diff 0.067-0.074 vs 0.062-0.065).
+- As with tiers 2 and 4, these runs used our server's own launch of the same image, patched files and flags; the repo
+  launcher's `DRY_RUN=1` output was checked against the live server's flags, but it was not booted from this repo.
+- Raw: [`ab_..._customar_batch4096_gpu01.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu01.json),
+  [`nll_..._gpu01.json`](results/nll_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu01.json),
+  [`nll_..._gpu23.json`](results/nll_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu23.json); KV pool log lines in
+  [`results/kv_pools.md`](results/kv_pools.md).
+
+**Other options we measured** on GPU 2+3, each against the new defaults (custom all-reduce, 4,096):
+
+| Change | 1 stream prose, sampled / greedy | 1 stream code, sampled / greedy | 4 streams prose / code | TTFT 2.3K / 9.1K | Take |
+|---|---|---|---|---|---|
+| none (new defaults) | 161.1 / 168.2 | 346.0 / 381.3 | 438.3 / 935.9 | 0.26 / 0.96 s | |
+| `K=5` | **171.9 / 181.3** | 299.1 / 325.3 | **463.1** / 799.5 | 0.27 / 0.95 s | prose-only servers: prose up, code 14-15% slower. Quality not checked |
+| `MAX_BATCHED=8192` | 166.2 / 168.9 | 373.0 / 351.0 | 403.4 / 890.2 | **0.25 / 0.87 s** | faster long prompts, lower 4-stream totals |
+| 280 W per card (our box: 240 W) | 168.0 / 178.6 | **399.2** / 381.1 | 408.4 / 923.9 | **0.21 / 0.86 s** | faster TTFT and single-stream code, not 4 streams. Check PSU headroom first |
+
+- `torch.compile` mode 3 (with custom all-reduce, 2,048 budget) was slower at 4 streams (code 770.7 vs 876.8).
+- At 280 W the two cards ran mostly at 1,875-1,920 MHz under load (`results/dmon_gpu23_280w.txt`). Four cards at 280 W
+  is 1,120 W for the GPUs alone. Our box stays at 240 W.
+- Raw: [`ab_dflash2_k5_..._gpu23.json`](results/ab_dflash2_k5_fp8kv_util094_262k_customar_batch4096_gpu23.json),
+  [`ab_..._batch8192_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch8192_gpu23.json),
+  [`ab_..._280w_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_280w_gpu23.json),
+  [`ab_..._compile3_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_compile3_gpu23.json).
 
 ## Quick start
 
@@ -183,8 +257,9 @@ The launcher does three things before `docker run`:
    container leaves nothing behind. It also mounts `~/.cache/qwen4-dflash2` for the JIT/Triton caches, so restarts are faster.
 
 Everything else (model, flags, served name, port) is the same as tier 1, with this speculative config:
-`{"method":"dflash","model":"/models/qwen4-dflash2","num_speculative_tokens":7}`. Seven is fixed: the drafter's
-block size is 8 (1 + 7 drafts), and the drafter's conv kernel positions are taken mod the block size. Boot takes ~3.5 min.
+`{"method":"dflash","model":"/models/qwen4-dflash2","num_speculative_tokens":7}`. Seven is the default: the drafter's
+block size is 8 (1 + 7 drafts), and the drafter's conv kernel positions are taken mod the block size. `K=5` was
+speed-tested only (see the [2026-12-05 update](#2026-12-05-update-custom-all-reduce-and-a-4096-token-batch-budget)). Boot takes ~3.5 min.
 
 The launcher pins the image by digest (`vllm/vllm-openai@sha256:63a160da...`, the same image as tier 1) because the
 diff is for those exact files. On another image, the apply script stops if the diff does not apply cleanly.
@@ -269,7 +344,7 @@ Files: `results/needle250k_dflash2_k7_bf16kv_util094.json`, `results/needle150k_
   - the stock image pinned by digest;
   - the same two patched files, mounted read-only;
   - the same vLLM flags.
-- Our own server runs that launch with `--restart unless-stopped`, as tier 4.
+- Our own server runs that launch with `--restart unless-stopped` (now FP8 KV at 262K with the 2026-12-05 flags).
 - The repo script adds only the drafter download, the patch build and the env knobs; the script itself was not
   booted from this repo.
 - Not tested: DFlash2 with thinking on (acceptance may differ), without NVLink, block sizes other than 8, and more
@@ -307,7 +382,7 @@ for the sparse-attention layers.
 P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2_dflash2.sh
 ```
 
-This is the tier our own server runs: DFlash2's code speed with nearly twice the context of tier 2. With DFlash2,
+DFlash2's code speed with nearly twice the context of tier 2. With DFlash2,
 `KV=fp8` sets three things:
 - `--kv-cache-dtype fp8` for the target model;
 - `"kv_cache_dtype":"bfloat16"` in the speculative config, so the drafter's own KV stays BF16 (as RadixArk's card
@@ -442,6 +517,7 @@ python3 bench/nll_ref.py compare http://127.0.0.1:8017/v1 qwen4-35b-a3b-w4a16 re
 | `gpu_mem_mtp1_util094*.csv`, `gpu_mem_util094_run2_*.csv` | per-card memory (nvidia-smi, 1 s) during the util 0.94 runs. The three `run2` logs overlap in time and cover the DFlash2 BF16, DFlash2 FP8 and MTP=1 FP8 servers; the peak across all of them was 22,622 of 24,576 MiB |
 | `speed_*.json` | the P2P x MTP matrix (tier 5) |
 | `kv_pools.md` | KV pool per server, with the vLLM log lines |
+| `ab_dflash2_*_262k_*_gpu23.json`, `ab_dflash2_*_262k_*_gpu01.json`, `nll_dflash2_*_262k_*.json`, `dmon_gpu23_280w.txt` | the 2026-12-05 update: same-box A/B (NCCL only vs custom all-reduce vs + 4,096 budget), both pairs tuned, K=5, 8,192 budget, 280 W, compile mode 3, and the 280 W clock log |
 
 ## Limits
 
@@ -457,8 +533,9 @@ python3 bench/nll_ref.py compare http://127.0.0.1:8017/v1 qwen4-35b-a3b-w4a16 re
 ## Repo layout
 
 ```
-launch/launch_tp2.sh           tiers 1, 3, 5: stock image, MTP head (MTP=0|1|3), KV=auto|fp8, P2P=0|1
-launch/launch_tp2_dflash2.sh   tiers 2, 4: + RadixArk DFlash2 drafter (downloaded) + the two patched vLLM files (bind-mounted)
+launch/launch_tp2.sh           tiers 1, 3, 5: stock image, MTP head (MTP=0|1|3), KV=auto|fp8, P2P=0|1, DISABLE_CAR (default 1)
+launch/launch_tp2_dflash2.sh   tiers 2, 4: + RadixArk DFlash2 drafter (downloaded) + the two patched vLLM files (bind-mounted);
+                               custom all-reduce with P2P=1 (DISABLE_CAR=1 = off), MAX_BATCHED=4096, K=7
 launch/stop.sh                 stop and remove the container
 patches/qwen4_dflash2_taps.diff     unified diff against the image's vLLM files (Apache-2.0, as vLLM)
 patches/apply_dflash2_patch.sh      copy the stock files out of the image, apply the diff, check sha256 -> patches/build/
