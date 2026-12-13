@@ -1,0 +1,59 @@
+{
+  "a": [
+    "http://127.0.0.1:8017/v1",
+    "qwen4-35b-a3b-w4a16"
+  ],
+  "b": [
+    "http://127.0.0.1:8018/v1",
+    "qwen4-35b-a3b-w4a16"
+  ],
+  "texts": {
+    "prose": {
+      "tokens": 166,
+      "nll_a": 1.4839,
+      "nll_b": 1.4841,
+      "mean_abs_dlogprob": 0.1253,
+      "top1_agree": 0.9518
+    },
+    "code": {
+      "tokens": 193,
+      "nll_a": 0.2356,
+      "nll_b": 0.2354,
+      "mean_abs_dlogprob": 0.0095,
+      "top1_agree": 1.0
+    },
+    "math": {
+      "tokens": 201,
+      "nll_a": 0.5145,
+      "nll_b": 0.5156,
+      "mean_abs_dlogprob": 0.042,
+      "top1_agree": 0.99
+    },
+    "news": {
+      "tokens": 93,
+      "nll_a": 2.05,
+      "nll_b": 2.0949,
+      "mean_abs_dlogprob": 0.0842,
+      "top1_agree": 0.9785
+    },
+    "json": {
+      "tokens": 168,
+      "nll_a": 0.8062,
+      "nll_b": 0.8087,
+      "mean_abs_dlogprob": 0.0505,
+      "top1_agree": 0.9821
+    },
+    "spanish": {
+      "tokens": 64,
+      "nll_a": 2.2837,
+      "nll_b": 2.2776,
+      "mean_abs_dlogprob": 0.2074,
+      "top1_agree": 0.9375
+    }
+  },
+  "overall": {
+    "tokens": 885,
+    "mean_abs_dlogprob": 0.0685,
+    "top1_agree": 0.9785
+  }
+}

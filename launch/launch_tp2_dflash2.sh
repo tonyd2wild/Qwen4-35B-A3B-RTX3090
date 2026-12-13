@@ -13,6 +13,7 @@
 #        P2P=0|1 (1 = let NCCL use NVLink/P2P between the two cards; all DFlash2 numbers used P2P=1)
 #        DISABLE_CAR=0|1 (with P2P=1, vLLM's custom all-reduce is on unless DISABLE_CAR=1; P2P=0 always turns it off)
 #        MAX_BATCHED=4096 (--max-num-batched-tokens; without it vLLM caps a step at 2048 tokens when drafting)
+#        MARLIN_ATOMIC=0|1 (1 sets VLLM_MARLIN_USE_ATOMIC_ADD=1 for Marlin linear/MoE kernels; helps C4 throughput)
 #        K=7 (draft tokens per step; 5 was speed-tested only: faster prose, slower code, quality not checked)
 #        MODEL_DIR=~/models/Qwen4-35B-A3B-W4A16-FP8PLE  DRAFT_DIR=~/models/Qwen4-35B-A3B-Dflash2
 #        CACHE_DIR=~/.cache/qwen4-dflash2 (JIT/Triton caches, so restarts are faster)
@@ -43,10 +44,12 @@ if [ "${DRY_RUN:-0}" != 1 ] && [ ! -f "$DRAFT_DIR/config.json" ]; then
   hf download "$DRAFT_REPO" --local-dir "$DRAFT_DIR"
 fi
 
-# 2. patched vLLM files (rebuilt when missing or when IMAGE changes)
-if [ "${DRY_RUN:-0}" != 1 ] && { [ ! -f "$BUILD/vllm_dir.txt" ] || [ "$(cat "$BUILD/image.txt" 2>/dev/null)" != "$IMAGE" ]; }; then
+# 2. patched vLLM files (rebuilt when missing, IMAGE changes, or the diff itself changes)
+DIFF_SHA=$(shasum -a 256 "$ROOT/patches/qwen4_dflash2_taps.diff" 2>/dev/null | cut -d' ' -f1 || sha256sum "$ROOT/patches/qwen4_dflash2_taps.diff" | cut -d' ' -f1)
+if [ "${DRY_RUN:-0}" != 1 ] && { [ ! -f "$BUILD/vllm_dir.txt" ] || [ "$(cat "$BUILD/image.txt" 2>/dev/null)" != "$IMAGE" ] || [ "$(cat "$BUILD/diff.sha256" 2>/dev/null)" != "$DIFF_SHA" ]; }; then
   IMAGE="$IMAGE" OUT="$BUILD" "$ROOT/patches/apply_dflash2_patch.sh"
   echo "$IMAGE" > "$BUILD/image.txt"
+  echo "$DIFF_SHA" > "$BUILD/diff.sha256"
 fi
 V=$(cat "$BUILD/vllm_dir.txt" 2>/dev/null || echo /usr/local/lib/python3.14/dist-packages/vllm)
 
@@ -76,9 +79,12 @@ else
   CAR_ARGS=(--disable-custom-all-reduce)
 fi
 
+EXTRA_ENV=()
+[ "${MARLIN_ATOMIC:-0}" = 1 ] && EXTRA_ENV+=(-e VLLM_MARLIN_USE_ATOMIC_ADD=1)
+
 # The drafter must be mounted at a path containing "dflash": vLLM picks the DFlash speculator by name.
 CMD=(docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart "$RESTART" -p "$PORT":8000
-  $NCCL_ENV -e VLLM_USE_RUST_FRONTEND=1
+  $NCCL_ENV -e VLLM_USE_RUST_FRONTEND=1 ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"}
   -v "$MODEL_DIR":/models/model:ro
   -v "$DRAFT_DIR":/models/qwen4-dflash2:ro
   -v "$BUILD/patched/vllm/models/qwen4_exp/nvidia/model.py":"$V/models/qwen4_exp/nvidia/model.py":ro

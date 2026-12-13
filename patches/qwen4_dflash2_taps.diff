@@ -132,3 +132,11 @@
  ):
      # The QSA indexer is not listed: quant configs read this mapping before the
      # model is built, and `Qwen4ExpQSAAttention` fuses `indexer.index_qk_proj`
+@@ -849,6 +885,7 @@
+             self.lm_head = ParallelLMHead(
+                 config.vocab_size,
+                 config.hidden_size,
++                quant_config=self.quant_config,  # [t2w-dflash-taps]
+                 prefix=maybe_prefix(prefix, "lm_head"),
+             )
+         else:

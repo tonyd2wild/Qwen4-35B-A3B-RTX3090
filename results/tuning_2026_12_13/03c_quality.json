@@ -1,0 +1,46 @@
+{
+  "base": "http://127.0.0.1:8018/v1",
+  "model": "qwen4-35b-a3b-w4a16",
+  "time": "2026-12-13 14:18:38",
+  "chat": {
+    "ok": true,
+    "text": "The capital of Australia is Canberra, and 17 \u00d7 23 = 391."
+  },
+  "image": {
+    "ok": true,
+    "text": "first, scanning the image from left to right, the topmost element is a red circle. directly beneath it, there is a blue square. below these two shapes, the number '43' is visible.\n\nso, to summarize:\nthere is a red circle, a blue square, and the number 43.",
+    "prompt_tokens": 238
+  },
+  "tool": {
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "call_91a5261440f04b50859e3e38",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ],
+    "content": "",
+    "finish_reason": "tool_calls"
+  },
+  "ppl": {
+    "prose": {
+      "tokens": 166,
+      "nll": 1.4678,
+      "ppl": 4.34
+    },
+    "code": {
+      "tokens": 193,
+      "nll": 0.2459,
+      "ppl": 1.279
+    },
+    "math": {
+      "tokens": 201,
+      "nll": 0.5321,
+      "ppl": 1.702
+    }
+  }
+}
