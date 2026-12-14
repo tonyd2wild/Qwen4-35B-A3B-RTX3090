@@ -1,0 +1,104 @@
+{
+ "label": "c4_hc_vis_w8a16",
+ "root": "http://127.0.0.1:8018",
+ "time": "2026-12-14 00:22:39",
+ "kv_cache_size_tokens": 928087,
+ "prose_c1": {
+  "decode_tok_s": 128.7,
+  "runs": [
+   142.9,
+   119.0,
+   124.2
+  ],
+  "tokens": [
+   512,
+   512,
+   512
+  ],
+  "al": 2.31,
+  "accept_rate": 0.187
+ },
+ "code_c1": {
+  "decode_tok_s": 219.57,
+  "runs": [
+   224.1,
+   207.2,
+   227.4
+  ],
+  "tokens": [
+   512,
+   512,
+   512
+  ],
+  "al": 3.961,
+  "accept_rate": 0.423
+ },
+ "prose_c1_greedy": {
+  "decode_tok_s": 130.45,
+  "runs": [
+   153.3,
+   107.6
+  ],
+  "tokens": [
+   512,
+   512
+  ],
+  "al": 2.263,
+  "accept_rate": 0.18
+ },
+ "code_c1_greedy": {
+  "decode_tok_s": 242.7,
+  "runs": [
+   274.1,
+   211.3
+  ],
+  "tokens": [
+   512,
+   512
+  ],
+  "al": 4.266,
+  "accept_rate": 0.467
+ },
+ "prose_c4": {
+  "aggregate_tok_s": 386.6,
+  "tokens": 2048,
+  "per_stream": [
+   112.1,
+   97.7,
+   108.6,
+   132.4
+  ],
+  "al": 2.489,
+  "accept_rate": 0.213
+ },
+ "code_c4": {
+  "aggregate_tok_s": 705.2,
+  "tokens": 2048,
+  "per_stream": [
+   198.3,
+   178.6,
+   220.5,
+   183.4
+  ],
+  "al": 4.357,
+  "accept_rate": 0.48
+ },
+ "ttft_short": {
+  "prompt_tokens": 43,
+  "ttft_s": 0.059
+ },
+ "ttft_2k": {
+  "prompt_tokens": 2303,
+  "ttft_s": 0.293
+ },
+ "ttft_9k": [
+  {
+   "prompt_tokens": 9084,
+   "ttft_s": 1.009
+  },
+  {
+   "prompt_tokens": 9083,
+   "ttft_s": 1.021
+  }
+ ]
+}

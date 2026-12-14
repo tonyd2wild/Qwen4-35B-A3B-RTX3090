@@ -17,7 +17,7 @@ Both draft models run with either KV cache dtype. `KV=fp8` is one env flag on bo
 - FP8 KV gives 1.6-1.8x the BF16 pool (1.61x at util 0.90, 1.77-1.78x at util 0.94). It is not 2x because only the attention KV shrinks; the Gated DeltaNet and n-gram state stay the same size.
 - With DFlash2, `KV=fp8` also sets `--block-size 2304` and keeps the drafter's own KV in BF16 (see [tier 4](#tier-4-dflash2--fp8-kv)).
 - The FP8 pools hold more than 491,520 tokens, but a longer `--max-model-len` was not tried. A `--max-model-len` bigger than the pool won't start: vLLM checks that one full-length request fits.
-- Pools and their log lines: [`results/kv_pools.md`](../results/kv_pools.md).
+- Pools and their log lines: [`archive/results/kv_pools.md`](results/kv_pools.md).
 
 ## 2026-12-05 update: custom all-reduce and a 4096-token batch budget
 
@@ -46,9 +46,9 @@ tables (`bench/ab_spec.py`, 512 tokens out).
 
 - Single-stream runs spread widely (code, sampled: 317-353 tok/s before, 328-370 after), so read single stream as about
   the same. The 4-stream totals and the 9.1K-prompt TTFT are the gains.
-- Raw: [`ab_..._ncclonly_batch2048_gpu23.json`](../results/ab_dflash2_k7_fp8kv_util094_262k_ncclonly_batch2048_gpu23.json),
-  [`ab_..._customar_batch2048_gpu23.json`](../results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch2048_gpu23.json),
-  [`ab_..._customar_batch4096_gpu23.json`](../results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu23.json).
+- Raw: [`ab_..._ncclonly_batch2048_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_ncclonly_batch2048_gpu23.json),
+  [`ab_..._customar_batch2048_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch2048_gpu23.json),
+  [`ab_..._customar_batch4096_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu23.json).
 
 **Both pairs with the new defaults** (`P2P=1 KV=fp8 ./launch/launch_tp2_dflash2.sh --max-num-seqs 16`; GPU 0+1 is our live server):
 
@@ -69,10 +69,10 @@ tables (`bench/ab_spec.py`, 512 tokens out).
   than before (mean abs log-prob diff 0.067-0.074 vs 0.062-0.065).
 - As with tiers 2 and 4, these runs used our server's own launch of the same image, patched files and flags; the repo
   launcher's `DRY_RUN=1` output was checked against the live server's flags, but it was not booted from this repo.
-- Raw: [`ab_..._customar_batch4096_gpu01.json`](../results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu01.json),
-  [`nll_..._gpu01.json`](../results/nll_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu01.json),
-  [`nll_..._gpu23.json`](../results/nll_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu23.json); KV pool log lines in
-  [`results/kv_pools.md`](../results/kv_pools.md).
+- Raw: [`ab_..._customar_batch4096_gpu01.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu01.json),
+  [`nll_..._gpu01.json`](results/nll_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu01.json),
+  [`nll_..._gpu23.json`](results/nll_dflash2_k7_fp8kv_util094_262k_customar_batch4096_gpu23.json); KV pool log lines in
+  [`archive/results/kv_pools.md`](results/kv_pools.md).
 
 **Other options we measured** on GPU 2+3, each against the new defaults (custom all-reduce, 4,096):
 
@@ -84,12 +84,12 @@ tables (`bench/ab_spec.py`, 512 tokens out).
 | 280 W per card (our box: 240 W) | 168.0 / 178.6 | **399.2** / 381.1 | 408.4 / 923.9 | **0.21 / 0.86 s** | faster TTFT and single-stream code, not 4 streams. Check PSU headroom first |
 
 - `torch.compile` mode 3 (with custom all-reduce, 2,048 budget) was slower at 4 streams (code 770.7 vs 876.8).
-- At 280 W the two cards ran mostly at 1,875-1,920 MHz under load (`results/dmon_gpu23_280w.txt`). Four cards at 280 W
+- At 280 W the two cards ran mostly at 1,875-1,920 MHz under load (`archive/results/dmon_gpu23_280w.txt`). Four cards at 280 W
   is 1,120 W for the GPUs alone. Our box stays at 240 W.
-- Raw: [`ab_dflash2_k5_..._gpu23.json`](../results/ab_dflash2_k5_fp8kv_util094_262k_customar_batch4096_gpu23.json),
-  [`ab_..._batch8192_gpu23.json`](../results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch8192_gpu23.json),
-  [`ab_..._280w_gpu23.json`](../results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_280w_gpu23.json),
-  [`ab_..._compile3_gpu23.json`](../results/ab_dflash2_k7_fp8kv_util094_262k_customar_compile3_gpu23.json).
+- Raw: [`ab_dflash2_k5_..._gpu23.json`](results/ab_dflash2_k5_fp8kv_util094_262k_customar_batch4096_gpu23.json),
+  [`ab_..._batch8192_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch8192_gpu23.json),
+  [`ab_..._280w_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_batch4096_280w_gpu23.json),
+  [`ab_..._compile3_gpu23.json`](results/ab_dflash2_k7_fp8kv_util094_262k_customar_compile3_gpu23.json).
 
 ## Quick start
 
@@ -146,11 +146,11 @@ separate machine.
 - Part of the difference is the engine (vLLM vs SGLang).
 - The FP8 server agreed with itself exactly (0.0 difference on a repeat run).
 
-Per-text numbers: `results/int4_vs_fp8.json`. The gate passed again with MTP=1 on, with and without P2P, and on the
-util 0.94 / 262K server ([`results/gate_mtp1_bf16kv_util094.json`](../results/gate_mtp1_bf16kv_util094.json)).
+Per-text numbers: `archive/results/int4_vs_fp8.json`. The gate passed again with MTP=1 on, with and without P2P, and on the
+util 0.94 / 262K server ([`archive/results/gate_mtp1_bf16kv_util094.json`](results/gate_mtp1_bf16kv_util094.json)).
 Speculative decoding does not change the output distribution.
 
-**Speed** (`bench/ab_spec.py`, util 0.90, 131K; [`results/ab_mtp1_bf16kv_util090.json`](../results/ab_mtp1_bf16kv_util090.json)):
+**Speed** (`bench/ab_spec.py`, util 0.90, 131K; [`archive/results/ab_mtp1_bf16kv_util090.json`](results/ab_mtp1_bf16kv_util090.json)):
 
 | | Prose | Code |
 |---|---|---|
@@ -167,7 +167,7 @@ BF16 KV cache: a 386,103-token pool, 1.47x a full 256K request.
   - two 180K requests at once with different haystacks (28.0 s and 50.9 s; the scheduler prefills them one after the other);
   - one 250K request (249,755 tokens, 36.1 s).
 - No out-of-memory errors or restarts. Peak use was 22,422 of 24,576 MiB per card.
-- Raw results: `results/needle*_util094*.json`, `results/gpu_mem_mtp1_util094*.csv`.
+- Raw results: `archive/results/needle*_util094*.json`, `archive/results/gpu_mem_mtp1_util094*.csv`.
 
 **Memory:** 12.0 GiB of weights per GPU. CUDA graphs take 1.7 GiB (2.6 GiB with MTP). The rest of the
 util 0.94 budget goes to KV cache and activations. Server start to ready is about 3 minutes: 30 s of weight
@@ -237,9 +237,9 @@ Changed lines carry a `# [t2w-dflash-taps]` marker.
 ### Results
 
 The first two columns are a same-settings A/B (util 0.90, 131K). The third is the launcher default (util 0.94, 262K).
-Raw: [`results/ab_mtp1_bf16kv_util090.json`](../results/ab_mtp1_bf16kv_util090.json),
-[`results/ab_dflash2_k7_bf16kv_util090.json`](../results/ab_dflash2_k7_bf16kv_util090.json),
-[`results/ab_dflash2_k7_bf16kv_util094.json`](../results/ab_dflash2_k7_bf16kv_util094.json).
+Raw: [`archive/results/ab_mtp1_bf16kv_util090.json`](results/ab_mtp1_bf16kv_util090.json),
+[`archive/results/ab_dflash2_k7_bf16kv_util090.json`](results/ab_dflash2_k7_bf16kv_util090.json),
+[`archive/results/ab_dflash2_k7_bf16kv_util094.json`](results/ab_dflash2_k7_bf16kv_util094.json).
 
 | | MTP=1 (tier 1), util 0.90 | **DFlash2 k=7**, util 0.90 | Change (A/B) | **DFlash2 k=7, util 0.94, 262K (tier 2)** |
 |---|---|---|---|---|
@@ -257,14 +257,14 @@ Raw: [`results/ab_mtp1_bf16kv_util090.json`](../results/ab_mtp1_bf16kv_util090.j
 - one 250K request (250,717 tokens) in 34.0 s;
 - a 150K request alongside a 4-stream run, in 21.5 s.
 
-Files: `results/needle250k_dflash2_k7_bf16kv_util094.json`, `results/needle150k_dflash2_k7_bf16kv_util094_with_c4.json`.
+Files: `archive/results/needle250k_dflash2_k7_bf16kv_util094.json`, `archive/results/needle150k_dflash2_k7_bf16kv_util094_with_c4.json`.
 
 - **Why code wins and prose loses.** The target always verifies 8 positions per step.
   - On code, half the drafted tokens are accepted (accept rate 0.50, ~4.5 tokens per step), so each step does far more than MTP's ~1.9.
   - On prose only 16% are accepted (~2.1 tokens per step, about what MTP=1 gets), so the bigger verify costs more than it saves, most of all at 4 streams.
   - Our code AL of ~4.5 is in line with the 4.5-4.9 RadixArk reports on HumanEval/MBPP.
-- **Quality.** Chat, image and tool-call gate: pass, at util 0.90 and at util 0.94 ([`results/gate_dflash2_k7_bf16kv_util090.json`](../results/gate_dflash2_k7_bf16kv_util090.json), [`results/gate_dflash2_k7_bf16kv_util094.json`](../results/gate_dflash2_k7_bf16kv_util094.json), [`results/gate_dflash2_k7_bf16kv_util094_restart.json`](../results/gate_dflash2_k7_bf16kv_util094_restart.json)).
-  - Per-token log-probs on the 6 fixed texts, against a saved MTP=1 reference ([`results/nll_ref_mtp1_bf16kv.json`](../results/nll_ref_mtp1_bf16kv.json), mean NLL 0.9852):
+- **Quality.** Chat, image and tool-call gate: pass, at util 0.90 and at util 0.94 ([`archive/results/gate_dflash2_k7_bf16kv_util090.json`](results/gate_dflash2_k7_bf16kv_util090.json), [`archive/results/gate_dflash2_k7_bf16kv_util094.json`](results/gate_dflash2_k7_bf16kv_util094.json), [`archive/results/gate_dflash2_k7_bf16kv_util094_restart.json`](results/gate_dflash2_k7_bf16kv_util094_restart.json)).
+  - Per-token log-probs on the 6 fixed texts, against a saved MTP=1 reference ([`archive/results/nll_ref_mtp1_bf16kv.json`](results/nll_ref_mtp1_bf16kv.json), mean NLL 0.9852):
 
     | Server | Mean NLL | Top-1 agreement | Mean abs log-prob diff |
     |---|---|---|---|
@@ -313,8 +313,8 @@ for the sparse-attention layers.
 
 - **Speed:** 4-9% below BF16 KV. In the same-settings A/B at util 0.90 it was 149.7 / 172.4 tok/s at 1 stream and 476 / 551 at 4 streams.
   The cost is the FP8 dequant in the Triton attention.
-- **Quality:** NLL 0.9804 vs the 0.9852 reference, in the noise band of the tier 2 table ([`results/nll_mtp1_fp8kv_util090.json`](../results/nll_mtp1_fp8kv_util090.json)). A 100K needle at util 0.90 also recalled 3 of 3.
-- Raw: [`results/ab_mtp1_fp8kv_util094_491k.json`](../results/ab_mtp1_fp8kv_util094_491k.json), [`results/needle420k_mtp1_fp8kv_util094.json`](../results/needle420k_mtp1_fp8kv_util094.json), [`results/ab_mtp1_fp8kv_util090.json`](../results/ab_mtp1_fp8kv_util090.json).
+- **Quality:** NLL 0.9804 vs the 0.9852 reference, in the noise band of the tier 2 table ([`archive/results/nll_mtp1_fp8kv_util090.json`](results/nll_mtp1_fp8kv_util090.json)). A 100K needle at util 0.90 also recalled 3 of 3.
+- Raw: [`archive/results/ab_mtp1_fp8kv_util094_491k.json`](results/ab_mtp1_fp8kv_util094_491k.json), [`archive/results/needle420k_mtp1_fp8kv_util094.json`](results/needle420k_mtp1_fp8kv_util094.json), [`archive/results/ab_mtp1_fp8kv_util090.json`](results/ab_mtp1_fp8kv_util090.json).
 - It is not the default because it is slower and 256K covers most work. Use it when one request needs more than 256K,
   or when several long requests have to share the pool.
 
@@ -342,9 +342,9 @@ DFlash2's code speed with nearly twice the context of tier 2. With DFlash2,
 | Acceptance length, prose / code | 2.04 / 4.40 | 2.10 / 4.48 | same |
 | TTFT 2.3K / 9.1K-token prompt | 0.28 / 1.10-1.11 s | 0.36 / 1.04-1.05 s | |
 
-- **Quality:** NLL 0.9783 with 97.3% top-1 agreement against the 0.9852 reference, in the noise band ([`results/nll_dflash2_k7_fp8kv_util094.json`](../results/nll_dflash2_k7_fp8kv_util094.json)).
+- **Quality:** NLL 0.9783 with 97.3% top-1 agreement against the 0.9852 reference, in the noise band ([`archive/results/nll_dflash2_k7_fp8kv_util094.json`](results/nll_dflash2_k7_fp8kv_util094.json)).
   The chat / image / tool gate passed on the BF16 KV servers above (result files) and passes on our running tier 4 server.
-- Raw: [`results/ab_dflash2_k7_fp8kv_util094_491k.json`](../results/ab_dflash2_k7_fp8kv_util094_491k.json), [`results/needle420k_dflash2_k7_fp8kv_util094.json`](../results/needle420k_dflash2_k7_fp8kv_util094.json).
+- Raw: [`archive/results/ab_dflash2_k7_fp8kv_util094_491k.json`](results/ab_dflash2_k7_fp8kv_util094_491k.json), [`archive/results/needle420k_dflash2_k7_fp8kv_util094.json`](results/needle420k_dflash2_k7_fp8kv_util094.json).
 
 **Gotcha on sm_86: DFlash2 + FP8 KV needs `--block-size 2304`.** Without it, init fails with
 `AssertionError: QSA ring capacity 12 must divide the attention block size 2240`.
@@ -374,7 +374,7 @@ client existed. Every request started with a random run id; tok/s:
 
 - "1 stream, stop at EOS" is 3 prompts (350-1,024 tokens each) one at a time. "512 fixed" forces 512 tokens with `ignore_eos`.
 - "NVLink P2P" is `P2P=1` (`NCCL_P2P_LEVEL=NVL`) on a box whose two cards have an NVLink bridge.
-- Raw numbers: `results/speed_*.json`.
+- Raw numbers: `archive/results/speed_*.json`.
 
 **What the bridge buys:**
 - At MTP=1, P2P lifts single-stream decode by 14% (151.1 to 172.5) and per-stream decode at 4 streams by ~20-25%.

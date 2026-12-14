@@ -1,0 +1,46 @@
+{
+  "base": "http://127.0.0.1:8018/v1",
+  "model": "qwen4-35b-a3b-w4a16",
+  "time": "2026-12-14 00:23:22",
+  "chat": {
+    "ok": true,
+    "text": "The capital of Australia is Canberra. And 17 \u00d7 23 = 391."
+  },
+  "image": {
+    "ok": true,
+    "text": "here is a description of the image\u2019s contents:\n\n- **shape 1**: a solid red circle, located in the upper left portion of the image.\n- **shape 2**: a solid blue square, located in the upper right portion of the image.\n- **number**: the black pixelated number \u201c43\u201d is centered below the two shapes.\n\nthe layout is simple: two geometric shapes side by side at the top, with the number \u201c43\u201d beneath them. the style appears digital or pixel-art-like, especially for the number.",
+    "prompt_tokens": 238
+  },
+  "tool": {
+    "ok": true,
+    "tool_calls": [
+      {
+        "id": "call_dce4ac48affb45df9d83cc61",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Tokyo\", \"unit\": \"celsius\"}"
+        }
+      }
+    ],
+    "content": "",
+    "finish_reason": "tool_calls"
+  },
+  "ppl": {
+    "prose": {
+      "tokens": 166,
+      "nll": 1.4272,
+      "ppl": 4.167
+    },
+    "code": {
+      "tokens": 193,
+      "nll": 0.2338,
+      "ppl": 1.263
+    },
+    "math": {
+      "tokens": 201,
+      "nll": 0.5262,
+      "ppl": 1.692
+    }
+  }
+}

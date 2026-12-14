@@ -13,6 +13,7 @@
 #        P2P=0|1 (1 = let NCCL use NVLink/P2P between the two cards; all DFlash2 numbers used P2P=1)
 #        DISABLE_CAR=0|1 (with P2P=1, vLLM's custom all-reduce is on unless DISABLE_CAR=1; P2P=0 always turns it off)
 #        MAX_BATCHED=4096 (--max-num-batched-tokens; without it vLLM caps a step at 2048 tokens when drafting)
+#        MAX_SEQS= (unset = vLLM default; set MAX_SEQS=8 with UTIL=0.97 to cut CUDA graph VRAM by 0.50 GiB/GPU -> 910K FP8 KV)
 #        MARLIN_ATOMIC=0|1 (1 sets VLLM_MARLIN_USE_ATOMIC_ADD=1 for Marlin linear/MoE kernels; helps C4 throughput)
 #        K=7 (draft tokens per step; 5 was speed-tested only: faster prose, slower code, quality not checked)
 #        MODEL_DIR=~/models/Qwen4-35B-A3B-W4A16-FP8PLE  DRAFT_DIR=~/models/Qwen4-35B-A3B-Dflash2
@@ -81,6 +82,8 @@ fi
 
 EXTRA_ENV=()
 [ "${MARLIN_ATOMIC:-0}" = 1 ] && EXTRA_ENV+=(-e VLLM_MARLIN_USE_ATOMIC_ADD=1)
+MAX_SEQS_ARGS=()
+[ -n "${MAX_SEQS:-}" ] && MAX_SEQS_ARGS=(--max-num-seqs "$MAX_SEQS")
 
 # The drafter must be mounted at a path containing "dflash": vLLM picks the DFlash speculator by name.
 CMD=(docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart "$RESTART" -p "$PORT":8000
@@ -97,7 +100,7 @@ CMD=(docker run -d --name "$NAME" --gpus "\"device=$GPUS\"" --ipc=host --restart
   --tensor-parallel-size 2 ${CAR_ARGS[@]+"${CAR_ARGS[@]}"}
   --engram-config.disk_offload true
   --max-model-len "${MAXLEN:-262144}" --gpu-memory-utilization "${UTIL:-0.94}"
-  --max-num-batched-tokens "$MAX_BATCHED"
+  --max-num-batched-tokens "$MAX_BATCHED" ${MAX_SEQS_ARGS[@]+"${MAX_SEQS_ARGS[@]}"}
   --limit-mm-per-prompt '{"image":4,"video":0}'
   --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4
   --speculative-config "{\"method\":\"dflash\",\"model\":\"/models/qwen4-dflash2\",\"num_speculative_tokens\":$K$DRAFT_KV}"
@@ -114,4 +117,4 @@ fi
 mkdir -p "$CACHE_DIR/dotcache" "$CACHE_DIR/triton"
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 "${CMD[@]}"
-echo "starting $NAME on :$PORT, DFlash2 k=$K KV=${KV:-auto} P2P=${P2P:-0} custom-all-reduce=$([ ${#CAR_ARGS[@]} = 0 ] && echo on || echo off) batch=$MAX_BATCHED  (follow: docker logs -f $NAME; ready at 'OpenAI server is ready to accept requests', ~3.5 min)"
+echo "starting $NAME on :$PORT, DFlash2 k=$K KV=${KV:-auto} P2P=${P2P:-0} custom-all-reduce=$([ ${#CAR_ARGS[@]} = 0 ] && echo on || echo off) batch=$MAX_BATCHED seqs=${MAX_SEQS:-default}  (follow: docker logs -f $NAME; ready at 'OpenAI server is ready to accept requests', ~3.5 min)"

@@ -1,72 +1,71 @@
-# Qwen4-35B-A3B on 2x RTX 3090 (vLLM, W4A16 Experts + FP8 N-gram Table)
+# Qwen4-35B-A3B on 2x RTX 3090 (W8A16-Dense + DFlash2 + FP8 KV)
 
-Run [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (vision + text, Apache-2.0) across two 24 GB RTX 3090s (`TP=2`, NVLink, **240 W** power limit) up to **429 tok/s greedy code (379 tok/s sampled)** and **875 tok/s 4-stream code** with [Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE](https://huggingface.co/Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE).
+Run [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (vision + text, Apache-2.0) across two 24 GB RTX 3090s (`TP=2`, NVLink, **240 W**, **vision enabled**) at **`910,176` KV tokens (`3.47x @ 262K`)**, up to **`429 tok/s` greedy code** / **`875 tok/s` 4-stream code**, and **`2.3x` faster** real multi-agent batches using [Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE](https://huggingface.co/Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE).
 
-- **2026-12-13 update (new Tier 6):** Quantizing the target's 251 dense linear layers (`lm_head`, Gated DeltaNet `linear_attn`, sparse `self_attn`, and `shared_expert`) to **W8A16 Marlin (`g=128`)** with **`KV=auto` (BF16 KV)** pushes 240 W decode from `338 → 429 tok/s` greedy code (`+26.8%`), `742 → 875 tok/s` 4-stream code (`+17.9%`), and `520,516` BF16 KV tokens (`96.5%` overall / `99.5%` code top-1 agreement vs live FP8-KV stock) — or **`843,419` KV tokens (`3.22x @ 262K`)** with `KV=fp8`.
+![Qwen4-35B-A3B 2x RTX 3090 Benchmark Comparison](assets/benchmark_comparison.png)
 
-Unofficial community recipe, not affiliated with Qwen / Alibaba, vLLM, or RadixArk. Deep historical writeups live in [docs/DETAILS.md](docs/DETAILS.md), and raw numbers for the latest sweep live in [results/tuning_2026_12_13/RESULTS.md](results/tuning_2026_12_13/RESULTS.md).
+> **What's New (Dec 13–14, 2026):** Quantizing the target's 251 dense layers (`lm_head`, `linear_attn`, `self_attn`, `shared_expert`) to **W8A16 Marlin (`g=128`)** + **FP8 KV** turns real multi-agent prefix-cached batches from **220–242 s down to 95–101 s (`2.3x` faster, ~85% cache hits)** at `843K` KV — and setting `UTIL=0.97 MAX_SEQS=8` cuts CUDA graph VRAM by `0.50 GiB/GPU` to lift KV cache to **`910,176` tokens (`3.47x @ 262K`)** with zero quality loss.
+
+Unofficial community recipe, not affiliated with Qwen / Alibaba, vLLM, or RadixArk. Historical writeups and older logs live in [`archive/`](archive/README.md).
 
 ---
 
-## Pick a Tier
+## Choose Your Profile
 
-All tiers use the same vLLM image (`vllm/vllm-openai@sha256:63a160da...`), served model name (`qwen4-35b-a3b-w4a16`), and API port (`:8017`).
+All profiles keep vision enabled (`image <= 4`), use `vllm/vllm-openai@sha256:63a160da...`, serve `qwen4-35b-a3b-w4a16`, and run at **240 W**.
 
-| # | Tier | Best For | 1u Prose / Code (Sampled) | 1u Greedy Code | 4u Prose / Code (Total) | KV Pool / Max Context | Launch Command |
-|---|---|---|---:|---:|---:|---:|---|
-| 1 | **Default (`MTP=1`, BF16 KV)** | Mixed chat, tool calling, no patch needed | 163.8 / 187.1 | 191.7 | 499 / 572 | 386,103 / 262,144 | `P2P=1 ./launch/launch_tp2.sh` |
-| 2 | **DFlash2 (BF16 KV)** | Coding agents (stock checkpoint) | 152.2 / 329.4 | 333.4 | 418 / 855 | 343,826 / 262,144 | `P2P=1 ./launch/launch_tp2_dflash2.sh` |
-| 3 | **Long Context (`MTP=1` + FP8 KV)** | Heavy concurrent chat / long docs | 151.1 / 170.5 | — | 473 / 539 | 684,195 / 491,520 | `P2P=1 KV=fp8 MAXLEN=491520 ./launch/launch_tp2.sh` |
-| 4 | **DFlash2 + FP8 KV (`262K`, tuned)** | High concurrency + coding agents | 185.6 / 329.1 | 338.4 | 467 / 742 | 735,957 / 262,144 | `P2P=1 KV=fp8 ./launch/launch_tp2_dflash2.sh` |
-| 5 | **No NVLink Bridge (`MTP=1`)** | 2x 3090 without an NVLink bridge | 151.1 (mixed) | — | 112.6 / stream | 386,103 / 262,144 | `./launch/launch_tp2.sh` |
-| **6a** | **Fast: DFlash2 + W8A16 Dense (`KV=auto`)** | **Fastest coding & C4 throughput @ 240 W** | **199.1 / 378.9** | **429.2** | **478 / 877**\* | **520,516** / 262,144 | `MODEL_DIR=~/models/Qwen4-35B-A3B-W8Dense P2P=1 ./launch/launch_tp2_dflash2.sh` |
-| **6b** | **Max KV: DFlash2 + W8A16 Dense (`KV=fp8`)** | **Max KV pool (`3.22x @ 262K`) + W8 dense** | **200.7 / 343.5** | **348.9** | 380 / 615 | **843,419** / 262,144+ | `MODEL_DIR=~/models/Qwen4-35B-A3B-W8Dense P2P=1 KV=fp8 ./launch/launch_tp2_dflash2.sh` |
+| Profile | Best For | 1u Code (Sampled / Greedy) | 4u (Prose / Code) | KV Pool (`@ 262K`) | Launch Command |
+|---|---|---:|---:|---:|---|
+| **Production / Agents ★ (`seqs=8`)** | **Max KV + cached agent workloads (<=8 concurrent)** | **354 / 369** | **505 / 796** | **910,176 (`3.47x`)** | `MODEL_DIR=~/models/Qwen4-35B-A3B-W8Dense P2P=1 KV=fp8 UTIL=0.97 MAX_SEQS=8 ./launch/launch_tp2_dflash2.sh` |
+| **High-Concurrency Agents (`seqs=16`)** | **16 concurrent slots + fast C4 throughput** | 342 / 389 | **504 / 850** | 843,419 (`3.22x`) | `MODEL_DIR=~/models/Qwen4-35B-A3B-W8Dense P2P=1 KV=fp8 UTIL=0.97 ./launch/launch_tp2_dflash2.sh` |
+| **Peak Uncached Speed (BF16 KV)** | **1–4 stream raw uncached coding throughput** | **379 / 429** | 456 / **875** | 520,516 (`1.99x`) | `MODEL_DIR=~/models/Qwen4-35B-A3B-W8Dense P2P=1 ./launch/launch_tp2_dflash2.sh` |
+| **Zero-Patch Stock / No NVLink** | **Stock vLLM image only or 2x 3090 without bridge** | 187 / 192 | 499 / 572 | 386,103 (`1.47x`) | `P2P=1 ./launch/launch_tp2.sh` *(omit `P2P=1` if no NVLink)* |
 
-\* `478.2 / 876.7` tok/s 4-stream aggregate (`222.7` greedy prose C1) measured with `MARLIN_ATOMIC=1` (`VLLM_MARLIN_USE_ATOMIC_ADD=1`); without it, `03b_target_dense_w8a16` measured `456.4 / 875.0` tok/s C4 (`199.1 / 378.9` sampled C1, `429.2` greedy code C1). Tiers 1–3 were measured on [`bench/ab_spec.py`](bench/ab_spec.py) before the 2026-12-05 custom all-reduce + 4096 batch budget update; Tier 4 (`00_baseline`) and Tier 6a/6b were measured at **240 W** with [`bench/bench_3090.py`](bench/bench_3090.py).
+---
 
-### Which Tier Should I Run?
+## Why W8A16-Dense + FP8 KV Wins in Real Agent Workloads
 
-- **Fastest overall code & agent speed (`520K` BF16 KV, ~2x 262K slots):** **Tier 6a** (`W8A16 dense` + `DFlash2` + `KV=auto`).
-- **Need >700K KV tokens for many long parallel sessions:** **Tier 4** (if C4 speed matters most, `736K` KV) or **Tier 6b** (for max `843K` KV / `3.22x @ 262K`).
-- **Zero checkpoint conversion, stock image only (no patch):** **Tier 1** (`MTP=1`, fastest on pure prose with zero patch) or **Tier 3** (`MTP=1 + FP8 KV`).
-- **No NVLink bridge:** **Tier 5** (omit `P2P=1`).
+Single-request uncached benchmarks can mislead on prefix-cached agent harnesses: shrinking the KV pool causes prefix-cache evictions, forcing expensive prefill re-computation.
+
+| Configuration | KV Pool (`@ 262K`) | Prefix Cache Hit Rate | Real Multi-Agent Batch Time | Outcome |
+|---|---:|---:|---:|---|
+| `W8-Dense` + BF16 KV (`KV=auto`) | 520,516 (`1.99x`) | Low (evictions) | 369–417 s | Fastest uncached (`429`), slowest under cached batch load |
+| Stock `W4A16` DFlash2 + FP8 KV | 735,957 (`2.81x`) | ~55% | 220–242 s | Previous live baseline |
+| **`W8-Dense` + FP8 KV (`seqs=16`)** | **843,419 (`3.22x`)** | **~85%** | **95–101 s (`2.3x` faster)** | Deployed live after Dec 13 tuning |
+| **`W8-Dense` + FP8 KV (`util=0.97, seqs=8`)** | **910,176 (`3.47x`)** | Even higher headroom | Candidate (`:8018`) | **`+66,757` KV tokens** via `-0.50 GiB/GPU` CUDA graphs |
 
 ---
 
 ## Quick Start
 
-### 1. Stock W4A16 (`MTP=1` or `DFlash2`)
+### 1. Download base weights & build W8A16-Dense (~70s on CPU, ~9.5 GB extra disk)
+
+[`quant/quantize_dense_w8a16.py`](quant/quantize_dense_w8a16.py) quantizes only the 251 dense linear layers (`lm_head`, `linear_attn.{in_proj_qkv,in_proj_z,out_proj}`, `self_attn.{q,k,v,o}_proj`, `mlp.shared_expert.{gate,up,down}_proj`) to W8A16 Marlin (`g=128`), and hard-links the 27 untouched MoE expert + FP8 PLE shards so they take zero extra disk.
 
 ```bash
 hf download Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE --local-dir ~/models/Qwen4-35B-A3B-W4A16-FP8PLE
 
-# Option A: Tier 1 (stock image, MTP=1, ~3 min startup)
-P2P=1 ./launch/launch_tp2.sh
-
-# Option B: Tier 2 / Tier 4 (DFlash2 drafter; auto-downloads drafter + applies patches/qwen4_dflash2_taps.diff)
-P2P=1 ./launch/launch_tp2_dflash2.sh            # BF16 KV (faster)
-P2P=1 KV=fp8 ./launch/launch_tp2_dflash2.sh     # FP8 KV (736K KV pool)
-
-docker logs -f qwen4-w4a16   # ready at "OpenAI server is ready to accept requests"
-```
-
-### 2. Optional Tier 6: Fast W8A16-Dense Build (~70s on CPU, ~9.5 GB Extra Disk)
-
-Quantizes the 251 dense linear projections (`lm_head`, `linear_attn.{in_proj_qkv,in_proj_z,out_proj}`, `self_attn.{q,k,v,o}_proj`, `mlp.shared_expert.{gate,up,down}_proj`) to W8A16 Marlin (`group_size=128`), and hard-links the 27 untouched expert + FP8 PLE shards so they take **zero extra disk**:
-
-```bash
 docker run --rm --user $(id -u):$(id -g) -v "$HOME/models":/models -v "$PWD":/work \
   --entrypoint python3 vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286 \
   /work/quant/quantize_dense_w8a16.py \
   --src /models/Qwen4-35B-A3B-W4A16-FP8PLE \
   --out /models/Qwen4-35B-A3B-W8Dense \
   --mode dense-w8a16
-
-# Serve Tier 6a (BF16 KV, fastest) or add KV=fp8 for Tier 6b (843K KV) or MARLIN_ATOMIC=1 for higher C4
-MODEL_DIR="$HOME/models/Qwen4-35B-A3B-W8Dense" P2P=1 ./launch/launch_tp2_dflash2.sh
 ```
 
-> **Note:** Thinking is enabled by default (`reasoning_effort: high`). Pass `"reasoning_effort": "none"` for direct non-thinking output. Stop and remove the server anytime with `./launch/stop.sh`.
+### 2. Launch the recommended server
+
+```bash
+MODEL_DIR="$HOME/models/Qwen4-35B-A3B-W8Dense" \
+  P2P=1 KV=fp8 UTIL=0.97 MAX_SEQS=8 \
+  ./launch/launch_tp2_dflash2.sh
+
+docker logs -f qwen4-w4a16   # ready at "OpenAI server is ready to accept requests" (~3.5 min)
+```
+
+- First launch auto-downloads [`RadixArk/Qwen4-35B-A3B-Dflash2`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) (~0.75 GB) and applies [`patches/qwen4_dflash2_taps.diff`](patches/qwen4_dflash2_taps.diff) cleanly (`--fuzz=0`, verified sha256) into bind-mounted files without altering the Docker image.
+- Thinking is enabled by default (`reasoning_effort: high`); pass `"reasoning_effort": "none"` per request to skip reasoning.
+- Stop and remove anytime with `./launch/stop.sh`.
 
 ---
 
@@ -74,96 +73,70 @@ MODEL_DIR="$HOME/models/Qwen4-35B-A3B-W8Dense" P2P=1 ./launch/launch_tp2_dflash2
 
 | Env Var | Default | What It Does |
 |---|---|---|
-| `P2P` | `0` | `1` = NCCL over NVLink (`NCCL_P2P_LEVEL=NVL`) + vLLM custom all-reduce on DFlash2 |
-| `KV` | `auto` | `auto` = BF16 KV cache; `fp8` = `--kv-cache-dtype fp8` (+ `--block-size 2304` for DFlash2) |
-| `MARLIN_ATOMIC` | `0` | `1` = sets `VLLM_MARLIN_USE_ATOMIC_ADD=1` (`launch_tp2_dflash2.sh`, lifts C4 throughput) |
-| `MTP` | `1` | Draft tokens for native MTP head (`0|1|3`, `launch_tp2.sh` only) |
-| `K` | `7` | DFlash2 draft tokens per step (`launch_tp2_dflash2.sh`) |
-| `MAX_BATCHED` | `4096` | `--max-num-batched-tokens` (`launch_tp2_dflash2.sh`) |
-| `UTIL` / `MAXLEN` | `0.94` / `262144` | `--gpu-memory-utilization` / `--max-model-len` |
-| `GPUS` / `PORT` / `NAME` | `0,1` / `8017` / `qwen4-w4a16` | Target GPUs, host port, Docker container name |
-| `MODEL_DIR` | `~/models/Qwen4-35B-A3B-W4A16-FP8PLE` | Model checkpoint path |
+| `MODEL_DIR` | `~/models/Qwen4-35B-A3B-W4A16-FP8PLE` | Checkpoint directory (point to `~/models/Qwen4-35B-A3B-W8Dense` for W8-Dense) |
+| `KV` | `auto` | `auto` = BF16 KV cache; `fp8` = `--kv-cache-dtype fp8` (`+ --block-size 2304` on DFlash2) |
+| `UTIL` | `0.94` | `--gpu-memory-utilization` (`0.97` recommended for FP8 KV profiles) |
+| `MAX_SEQS` | unset (vLLM default) | Sets `--max-num-seqs` (`8` frees `0.50 GiB/GPU` of CUDA graphs -> `910K` KV) |
+| `P2P` | `0` | `1` = NCCL over NVLink (`NCCL_P2P_LEVEL=NVL`) + vLLM custom all-reduce |
+| `MARLIN_ATOMIC` | `0` | `1` = `VLLM_MARLIN_USE_ATOMIC_ADD=1` (`launch_tp2_dflash2.sh`; helps **BF16 KV** C4 only — avoid with `KV=fp8`) |
+| `K` / `MAX_BATCHED` | `7` / `4096` | DFlash2 draft tokens per step / `--max-num-batched-tokens` |
+| `MTP` | `1` | Native MTP draft tokens (`0|1|3`, `launch_tp2.sh` only) |
+| `GPUS` / `PORT` / `NAME` / `MAXLEN` | `0,1` / `8017` / `qwen4-w4a16` / `262144` | GPU device IDs, host port, container name, max context |
 
 ---
 
-## 2026-12-13 Tuning Sweep (GPU 2+3, 240 W)
+## Dec 13–14 Tuning Sweeps (GPU 2+3, 240 W, Vision ON)
 
-We tested 11 configurations systematically on GPU 2+3 (`:8018`, NV4 bridge, `240 W` cap) against the live config (`00_baseline`):
+### 2026-12-14 Config C Follow-Up (`W8A16-Dense + FP8 KV`)
 
-| Run | KV Tokens | Prose C1 | Code C1 | Greedy Code C1 | Prose / Code C4 | Notes |
-|---|---:|---:|---:|---:|---:|---|
-| `00_baseline` (live config, `KV=fp8`) | 735,957 | 185.6 (`al=2.39`) | 329.1 (`al=4.28`) | 338.4 | 466.8 / 742.1 | Live `:8017` reference |
-| `01a_kv_auto` (`KV=auto`, BF16 KV) | 454,508 | 185.2 (`al=2.29`) | 332.6 (`al=4.18`) | 348.1 | 439.7 / 826.3 | Unlocks fused QSA prepare on `sm_86` |
-| `01b_ple_warm` (`KV=auto` + PLE page-cache warm) | 454,508 | 189.9 (`al=2.33`) | 341.9 (`al=4.23`) | 370.1 | 419.5 / 733.9 | TTFT `9K`: `0.91s` |
-| `01c_draft_tp1` (`DRAFT_TP=1`) | 454,508 | 196.6 | 320.8 | 225.8 | 323.1 / 466.2 | Regressed heavily; keep `TP=2` drafter |
-| `02a_dflash_w4a16` (W4A16 `g=32` drafter) | 471,482 | 136.1 | 231.3 | 274.4 | 372.0 / 639.9 | Lower AL (`3.87`) & slower `M=8` Marlin |
-| `02b_dflash_w8a16` (W8A16 `g=128` drafter) | 466,767 | 179.5 | 326.1 | 344.8 | 425.7 / 801.8 | Close, still slightly behind BF16 drafter |
-| `03a_target_lmhead_w8a16` (`lm_head` W8A16) | 472,424 | 184.9 | 337.0 | 392.6 | **485.0** / 758.3 | Needs `ParallelLMHead(..., quant_config=...)` |
-| **`03b_target_dense_w8a16`** (`251` dense layers W8) | **520,516** | 199.1 (`al=2.24`) | **378.9** (`al=4.28`) | **429.2** | 456.4 / 875.0 | **Best balance: speed + quality + 520K KV** |
-| `04_marlin_atomic` (`03b` + `MARLIN_ATOMIC=1`) | 520,516 | 194.4 | 358.0 | 367.9 | 478.2 / **876.7** | Fastest C4 & greedy prose (`222.7`) |
-| `03b_dense_w8a16_kvfp8` (`03b` + `KV=fp8`) | **843,419** | 200.7 (`al=2.32`) | 343.5 (`al=3.99`) | 348.9 | 379.6 / 615.2 | **Max KV pool (`3.22x @ 262K`)** |
-| `03c_target_attn_w4a16` (attention W4 + `lm_head` W8) | 553,519 | **218.0** | 325.3 | 357.8 | 336.0 / 546.6 | Hurts logprobs (`93.0%`) & C4 |
+Full data: [`results/tuning_2026_12_14/RESULTS.md`](results/tuning_2026_12_14/RESULTS.md)
 
-**Quality gate & logprob parity vs live `:8017`** (`bench_qwen4.py --skip-speed`, `compare_logprobs.py` over 885 tokens):
-- **`03a_target_lmhead_w8a16`**: chat/image/tool **PASS**, overall top-1 agree **`97.85%`** (`code = 100.0%`, `mean_abs_dlogprob = 0.0685`).
-- **`03b_target_dense_w8a16`**: chat/image/tool **PASS**, overall top-1 agree **`96.50%`** (`code = 99.48%`, `mean_abs_dlogprob = 0.0696`).
-- **`03c_target_attn_w4a16`**: chat/image/tool pass, but overall top-1 agree drops to `92.99%` (`mean_abs_dlogprob = 0.160`).
+| Run | KV Tokens (`@262K`) | Prose C1 (AL) | Code C1 (AL) | Greedy Prose / Code | Prose / Code C4 | TTFT 9K | Outcome |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `03b_kvfp8` (`util=0.94, seqs=16`) | 843,419 (`3.22x`) | 200.7 (2.32) | 343.5 (3.99) | 200.3 / 348.9 | 379.6 / 615.2 | 1.00–1.01s | Baseline |
+| `c1_marlin_atomic` (`ATOMIC_ADD=1`) | 843,419 (`3.22x`) | 189.8 (2.31) | 307.2 (3.98) | 184.4 / 321.5 | 347.2 / 280.9 | 0.98–0.99s | **Dropped** (hurt FP8-KV C4) |
+| `c2_util0.97` (`util=0.97, seqs=16`) | 843,419 (`3.22x`) | 193.0 (2.25) | 341.6 (4.02) | **223.4 / 389.0** | 504.3 / **850.1** | 0.98–1.00s | **Win** (C4 jump, 16 slots) |
+| **`c3_maxseqs8` (`util=0.97, seqs=8`)** | **910,176 (`3.47x`)** | 184.5 (2.18) | **353.8 (4.14)** | 207.6 / 369.0 | **504.6** / 795.7 | 0.98–0.99s | **Winner** (`+67K` KV, vision/tool/chat PASS) |
+| `c4_hc_vis_w8a16` (`+HC+visual` W8) | 928,087 (`3.54x`) | 128.7 (2.31) | 219.6 (3.96) | 130.5 / 242.7 | 386.6 / 705.2 | 1.01–1.02s | **Rejected** (`-35%` C1; HC needs BF16 skinny GEMM) |
 
-Full results and commands: [`results/tuning_2026_12_13/RESULTS.md`](results/tuning_2026_12_13/RESULTS.md).
+- **2026-12-13 11-Run Ablation & Logprob Parity:** See [`results/tuning_2026_12_13/RESULTS.md`](results/tuning_2026_12_13/RESULTS.md) (`W8-Dense` keeps **96.50% overall / 99.48% code top-1 agreement** vs stock FP8-KV, and **chat / vision / tool-calling pass**).
+- **Pre–Dec 13 Tiers, Needle Tests & Base Rebuild Guide:** Archived in [`archive/DETAILS.md`](archive/DETAILS.md).
 
 ---
 
-## Requirements
+## Requirements & Clean Repo Layout
 
-- **2x 24 GB NVIDIA GPUs** (tested on RTX 3090 `sm_86`, NVLink bridge recommended)
-- **Docker** with NVIDIA Container Toolkit + `patch` CLI on host
-- **Pinned vLLM image:** `vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286` (vLLM `f247de72b`)
-- **Storage:** ~46 GB fast NVMe for stock W4A16-FP8PLE (+ ~0.75 GB for DFlash2, + ~9.5 GB if building W8A16-dense with hardlinks)
-- **Host RAM:** Tested on 31 GB host RAM (n-gram table stays on NVMe via `--engram-config.disk_offload true`)
-
----
-
-## Repo Layout
+- **Hardware:** 2x 24 GB NVIDIA GPUs (`sm_86`, RTX 3090 + NVLink bridge recommended), ~46 GB NVMe (`+ 0.75 GB` DFlash2, `+ 9.5 GB` W8-Dense via hardlinks), tested on 31 GB host RAM (`--engram-config.disk_offload true`).
+- **Software:** Docker + NVIDIA Container Toolkit + host `patch` CLI, pinned `vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286`.
 
 ```
+assets/
+  benchmark_comparison.png        3-panel throughput / KV / batch comparison chart
+  generate_chart.py               Reproducible matplotlib chart script
 launch/
-  launch_tp2.sh                     Tiers 1, 3, 5 (stock image, MTP=0|1|3, KV=auto|fp8, P2P=0|1)
-  launch_tp2_dflash2.sh             Tiers 2, 4, 6 (+ DFlash2 drafter, custom AR, MARLIN_ATOMIC=0|1)
-  stop.sh                           Stop and remove the server container
+  launch_tp2_dflash2.sh           Main launcher (DFlash2, KV=auto|fp8, UTIL, MAX_SEQS, MARLIN_ATOMIC)
+  launch_tp2.sh                   Zero-patch stock launcher (MTP=0|1|3, No-NVLink fallback)
+  stop.sh                         Stop & remove the running container
 patches/
-  qwen4_dflash2_taps.diff           Aux hidden-state taps, "dflash" whitelist, ParallelLMHead quant_config (Apache-2.0)
-  apply_dflash2_patch.sh            Extracts stock vLLM files, applies diff (--fuzz=0), verifies sha256 -> patches/build/
+  qwen4_dflash2_taps.diff         Aux hidden-state taps, "dflash" whitelist, ParallelLMHead quant_config
+  apply_dflash2_patch.sh          Applies & sha256-verifies patch from pinned vLLM image
 quant/
-  quantize_w4a16.py                 Build Qwen4-35B-A3B-W4A16-FP8PLE from BF16 + FP8-PLE sources
-  quantize_dense_w8a16.py           Build Tier 6 W8A16-dense checkpoint (hard-links untouched shards)
-  check_expert_layout.py            Verify fused gate/up split against Qwen's FP8 weights
+  quantize_dense_w8a16.py         Convert stock checkpoint -> W8A16-Dense (~70s, hardlinks MoE shards)
+  quantize_w4a16.py               Rebuild stock W4A16-FP8PLE checkpoint from BF16 + FP8-PLE sources
 bench/
-  bench_3090.py                     2026-12-13 suite (C1/C4 prose & code, greedy, TTFT, AL from /metrics)
-  bench_qwen4.py                    Chat/image/tool/PPL quality gate + initial speed bench
-  ab_spec.py                        Original prose/code speculative decoding bench
-  needle.py, nll_ref.py, compare_logprobs.py, texts.py
-docs/
-  DETAILS.md                        Full Tier 1–5 writeups, Dec 5 update, needle tests, rebuild guide
+  bench_3090.py                   240 W speed suite (C1/C4 prose & code, greedy, TTFT, AL via /metrics)
+  bench_qwen4.py                  Chat / vision / tool-call / PPL quality gate
+  compare_logprobs.py             Per-token top-1 & logprob parity checker
+  texts.py                        Shared benchmark prompts
 results/
-  tuning_2026_12_13/                Raw JSONs + RESULTS.md for the Dec 13 W8A16-dense sweep
+  tuning_2026_12_14/              RESULTS.md + raw JSONs for Config C boost sweep (910K KV win)
+  tuning_2026_12_13/              RESULTS.md + raw JSONs for 11-run W8A16-Dense discovery sweep
+archive/                          Legacy scripts (ab_spec, needle, nll_ref), pre-Dec 13 JSONs, DETAILS.md
 ```
 
 ---
 
-## License
+## License & Credits
 
-- Repo scripts are MIT ([LICENSE](LICENSE)).
-- `patches/qwen4_dflash2_taps.diff` modifies two vLLM source files and is offered under Apache-2.0 (matching vLLM). No vLLM source files are redistributed in this repo.
-- Model weights derive from [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (Apache-2.0).
-- The DFlash2 drafter is RadixArk's (`RadixArk/Qwen4-35B-A3B-Dflash2`), downloaded directly from Hugging Face (no license listed on card; never redistributed here).
-
-## Credits
-
-- **Qwen team (Alibaba Cloud):** [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) and [Qwen/Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) (whose FP8 n-gram table and reference outputs this builds on).
-- **vLLM project** ([vllm-project/vllm](https://github.com/vllm-project/vllm)): `vllm/vllm-openai:qwen4`, Qwen4 implementation, Engram disk offload, and DFlash2 speculator support.
-- **Thien Tran:** vLLM Qwen 4 recipe ([recipes.vllm.ai](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B), [PR #71737](https://github.com/vllm-project/vllm/pull/71737)).
-- **[RadixArk](https://huggingface.co/RadixArk):** [`RadixArk/Qwen4-35B-A3B-Dflash2`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) block drafter.
-- **DFlash** ([paper](https://arxiv.org/abs/2602.06036), [z-lab/dflash](https://github.com/z-lab/dflash)) and **DFlash 2** ([Inco AI blog](https://inco.ai/blog/dflash2/)).
-- **SGLang** ([sgl-project/sglang#55182](https://github.com/sgl-project/sglang/pull/55182)): aux hidden-state tap reference & FP8 reference server.
-- **compressed-tensors** ([vllm-project/compressed-tensors](https://github.com/vllm-project/compressed-tensors)) and **Marlin** ([IST-DASLab/marlin](https://github.com/IST-DASLab/marlin), [paper](https://arxiv.org/abs/2408.11743)).
-- **NVIDIA NCCL** ([NVIDIA/nccl](https://github.com/NVIDIA/nccl)) & **Greg Kamradt** ([gkamradt/needle-in-a-haystack](https://github.com/gkamradt/needle-in-a-haystack)).
+- **License:** Scripts are MIT ([`LICENSE`](LICENSE)). `patches/qwen4_dflash2_taps.diff` modifies two vLLM source files and is offered under Apache-2.0 (no vLLM source files are redistributed). Weights derive from [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (Apache-2.0); `RadixArk/Qwen4-35B-A3B-Dflash2` is downloaded directly from Hugging Face.
+- **Credits:** Qwen team ([Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), [FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8)), [vLLM](https://github.com/vllm-project/vllm), Thien Tran ([vLLM recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B), [PR #71737](https://github.com/vllm-project/vllm/pull/71737)), [RadixArk](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2), DFlash ([paper](https://arxiv.org/abs/2602.06036), [DFlash 2](https://inco.ai/blog/dflash2/)), [SGLang #55182](https://github.com/sgl-project/sglang/pull/55182), [compressed-tensors](https://github.com/vllm-project/compressed-tensors), [Marlin](https://github.com/IST-DASLab/marlin), and [NVIDIA NCCL](https://github.com/NVIDIA/nccl).
